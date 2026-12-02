@@ -3,7 +3,7 @@
 ## Goal
 
 Deliver a role-aware in-app help system with five surfaces — a `/dashboard/help`
-page, a right-side Help drawer, a first-visit guided tour on `/dashboard`, a `?`
+page, a right-side Help drawer, a first-visit guided tour on any authenticated `/dashboard/*` route, a `?`
 keyboard shortcut, and inline `<InfoTooltip>` contextual help on three named
 surfaces — with zero schema changes, zero new server actions, zero new RBAC guards,
 and no modification to any protected file. **Reports & analytics interpretation is
@@ -152,8 +152,9 @@ converges in one place, but Unit 20 does not touch it.
 
 ### Guided Tour (first-party, no new dependency)
 
-- Launched automatically on first visit to `/dashboard` per tier, re-launchable
-  from the drawer footer.
+- Launched automatically on the first visit to any `/dashboard/*` route, per tier,
+  provided the per-tier `localStorage` flag is absent or stale. Re-launchable from
+  the drawer footer.
 - Persistence: `localStorage[HELP_TOUR_STORAGE_KEY_PREFIX + tier] =
   HELP_TOUR_VERSION`. A per-tier key so a user whose role changes sees the tour for
   their new tier. Bumping `HELP_TOUR_VERSION` re-runs once for everyone. Clearing
@@ -327,8 +328,9 @@ already exists.
 - Adopting `<InfoTooltip>` for the existing Unit 18.2 leaderboard Score tooltip.
   Candidate follow-up.
 - Any change to `components/ui/tooltip.tsx`, `sheet.tsx`, or other primitives.
-- Tour steps that span multiple pages. The tour is `/dashboard`-only and
-  read-only.
+- Tour steps that **navigate between pages**. Steps target layout-level chrome
+  (sidebar, `<main>`, header help trigger) that is present on every `/dashboard/*`
+  route; the tour itself is read-only and never changes the current route.
 - Interactive tutorials that mutate data.
 - Per-report "watch for" notes rendered inline next to analytics (e.g., Discrepancy
   column warning on Allocation Breakdown, YoY cash-basis reminder). Requires an
@@ -373,6 +375,8 @@ already exists.
       and the payments view (if both render the toggle).
 - [ ] Guided tour runs on first visit to `/dashboard` per tier and does NOT re-run
       on subsequent visits (`localStorage` persists — verify by refreshing once).
+- [ ] Guided tour runs on first visit to `/dashboard/regional` and
+      `/dashboard/local` per tier and completes all five steps on each.
 - [ ] Changing a user's role (e.g., Finance → Operations in a dev session) causes
       the new tier's tour to run once.
 - [ ] Guided tour is relaunchable from the drawer footer "Replay tour" button.
