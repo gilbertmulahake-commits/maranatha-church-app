@@ -154,7 +154,7 @@ export function GuidedTour({ role, replaySignal = 0 }: GuidedTourProps) {
   }
 
   const pathname = usePathname()
-  const autoRun = pathname === '/dashboard' && !seen
+  const autoRun = pathname.startsWith('/dashboard') && !seen
   const run = autoRun || manualReplay
   const currentStep = steps[stepIndex]
 
