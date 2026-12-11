@@ -22,7 +22,6 @@ async function AuthenticatedLayout({ children }: { children: React.ReactNode }) 
     redirect('/login')
   }
 
-  // Unit 16.2: User lifecycle enforcement
   const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
 
   if (dbUser && !dbUser.is_active) {
@@ -36,7 +35,6 @@ async function AuthenticatedLayout({ children }: { children: React.ReactNode }) 
 
   const role = dbUser?.role ?? null
 
-  // Unit 17: Fetch unresolved reconciliation counts — only for roles that can see the tab
   let unresolvedCount = 0
   const canSeeReconciliation =
     role !== null &&
@@ -47,7 +45,6 @@ async function AuthenticatedLayout({ children }: { children: React.ReactNode }) 
     unresolvedCount = counts.total
   }
 
-  // Unit 20.6b: Pending church deletion requests (self-guarded, returns 0 on failure)
   const pendingDeletionCount = await getPendingChurchDeletionCount()
 
   return (
@@ -71,7 +68,10 @@ async function AuthenticatedLayout({ children }: { children: React.ReactNode }) 
         />
 
         <SidebarInset className="flex-1 min-w-0 flex flex-col h-svh overflow-hidden">
-          <SiteHeader />
+          <SiteHeader 
+            role={role} 
+            hasChurchAssignment={!!dbUser?.church_id} 
+          />
 
           <main
             data-tour="main-content"

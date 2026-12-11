@@ -32,7 +32,7 @@
   - Production deploys use `prisma7 migrate deploy` (never `migrate dev` on prod).
   - **NEVER** run `prisma7 migrate reset` against a database containing real data.
 - **Backup Policy:** Supabase Free Plan does **not** include scheduled backups. Use `pg_dump` locally before any destructive operation. Store dumps outside the repo (`.gitignore` should exclude `*.sql`).
-- **Pastorate Layer (LIVE, DORMANT):** The `Pastorate` model was added in Unit 15 Phase 1. The `Church.pastorate_id` FK is nullable and the layer is **not used** in any financial calculation or UI. It exists to support an optional `National → Region → Pastorate → Church` hierarchy if the Ministry adopts it. Do not build UI or business logic against it without an explicit spec.- **User Bio-Data (LIVE):** The `User` model now has `first_name`, `last_name`, `phone`, `profile_photo_url`, and `bio` — all nullable. Consumed by the Profile Settings surface (Unit 23, `/dashboard/settings/profile`) via a self-scoped `updateUserProfile` action. Do not add non-null constraints or defaults without an explicit migration.
+- **Pastorate Layer (LIVE):** The `Pastorate` model sits between Region and Church. With Unit 27, the `PASTORATE_PASTOR` role is activated. Pastorate Pastors oversee a group of churches within a region and report to the Regional Chairman. The system now supports the `National → Region → Pastorate → Church` hierarchy. Regional Chairmen can view, communicate with, and perform relevant functions for Pastorate Pastors in their region.- **User Bio-Data (LIVE):** The `User` model now has `first_name`, `last_name`, `phone`, `profile_photo_url`, and `bio` — all nullable. Consumed by the Profile Settings surface (Unit 23, `/dashboard/settings/profile`) via a self-scoped `updateUserProfile` action. Do not add non-null constraints or defaults without an explicit migration.
 - **Church Profile Fields (LIVE):** The `Church` model now has `physical_address` (String?) and `membership_count` (Int?), both nullable. Reserved for future reporting features.
 - **Bank Adapter Pattern (Future):** The system is architected to support dual-bank webhooks (KCB + Equity). Both will normalize their payloads into a standard `NormalizedTransaction` shape before hitting the Reconciliation Engine.- **Sandbox Integration Mode:** Both KCB (Buni API) and Equity (Jenga API) integrations will utilize their respective sandbox environments. A `BANK_ADAPTER_MODE` environment variable will handle the toggle between `mock`, `sandbox`, and `live`.
 - **Dynamic Fund & Channel Architecture (Future):** The current `PaymentType` and `PaymentMethod` enums will be migrated to `Fund` and `PaymentChannel` tables in V2. This enables admin-created payment categories without code changes.
@@ -120,6 +120,17 @@
 ### Communication Identity (SMS)
 - **Universal Capability, Contextual Identity:** All authorized roles (National, Regional) can send SMS reminders. However, the SMS message body must reflect the sender's role.
 - **Implementation:** The `sendBulkReminders(recipients, senderRole)` function accepts exactly two arguments — `recipients` and `senderRole: 'NATIONAL' | 'REGIONAL'`.
+
+### National Secretary & Role Merging (Unit 27)
+- **NATIONAL_SECRETARY:** A new role dedicated to Communications and Operations (Calendar, Newsletters, Statements). It is distinct from `OPERATIONS_ADMIN` (which handles User Lifecycle and Church Registry).
+- **Role Merging Rule:** To support future client requests to merge roles (e.g., Ops Admin also acting as Secretary), guards must use predicates (`isNationalSecretary(role)`) rather than string equality (`role === 'NATIONAL_SECRETARY'`). Merging is then a one-line change in `lib/auth/roles.ts`.
+- **SYSTEM_ADMIN:** Retains absolute access to all new Communications and Onboarding features.
+
+### Matrix Organization & Dual Roles (Unit 27)
+The system supports users holding multiple organizational responsibilities.
+- **Primary Role vs. Assignments:** A user has a primary `role` (e.g., `NATIONAL_TREASURER`), but their `User` record can also have a `church_id` (if they are a Local Pastor) or `pastorate_id` (if they are a Pastorate Pastor).
+- **Context Switcher:** Users with multiple assignments will have a "Switch View" dropdown in the Topbar to toggle between their National, Regional, Pastorate, and Local dashboards.
+- **New Role `PASTORATE_PASTOR`:** Oversees a group of churches within a region. Reports to the Regional Chairman. The Regional Chairman can view, communicate with, and perform functions for Pastorate Pastors in their region.
 
 ## 5. Invariants (Rules the code must NEVER violate)
 1. **Webhook Security:** Every incoming payment webhook from KCB must be verified using a secure secret/signature before processing.
@@ -319,3 +330,14 @@ Migration: `20261123010107_add_church_deletion_request` — creates the `ChurchD
 ### LoginHistory (Unit 16.4 — Optional, Not Yet Scheduled)
 
 Track login attempts for security monitoring. Fields: `id`, `user_id`, `ip_address`, `user_agent`, `success`, `created_at`.
+
+### National Secretary & Role Merging (Unit 27)
+- **NATIONAL_SECRETARY:** A new role dedicated to Communications and Operations (Calendar, Newsletters, Statements). It is distinct from `OPERATIONS_ADMIN` (which handles User Lifecycle and Church Registry).
+- **Role Merging Rule:** To support future client requests to merge roles (e.g., Ops Admin also acting as Secretary), guards must use predicates (`isNationalSecretary(role)`) rather than string equality (`role === 'NATIONAL_SECRETARY'`). Merging is then a one-line change in `lib/auth/roles.ts`.
+- **SYSTEM_ADMIN:** Retains absolute access to all new Communications and Onboarding features.
+
+### Google Workspace Identity & Matrix Roles (Planned - Unit 27)
+
+- **`User` model expansion:** Add `google_workspace_id` (String?, unique) and `pastorate_id` (String?). The existing `church_id` and `region_id` will remain to handle matrix assignments (e.g., a user who is both a Regional Chairman and a Local Pastor).
+- **New Enum `Role`:** Add `PASTORATE_PASTOR`.
+- **New Enum `Position` (Optional/Future):** If the ministry decides to explicitly separate employment positions from system roles, we will introduce a `Position` enum. For now, the dual-role requirement is handled via the `User` assignments (`church_id`, `pastorate_id`, `region_id`) and the Context Switcher.

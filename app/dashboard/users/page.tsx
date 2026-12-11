@@ -6,7 +6,6 @@ import { UsersTable } from '@/components/users/users-table'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { Skeleton } from '@/components/ui/skeleton'
-// 🛡️ Import centralized RBAC helper
 import { isNationalLevel } from '@/lib/auth/roles'
 
 async function UsersContent() {
@@ -18,23 +17,29 @@ async function UsersContent() {
 
   const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
   
-  // 🛡️ FIX: Replaced hardcoded '.includes("NATIONAL")' with isNationalLevel().
-  // This correctly grants access to SYSTEM_ADMIN, NATIONAL_TREASURER, and NATIONAL_OVERSEER.
   if (!dbUser || !isNationalLevel(dbUser.role)) {
     redirect('/dashboard')
   }
 
-  const [users, regions, churches] = await Promise.all([
+  const [users, regions, churches, pastorates] = await Promise.all([
     getSystemUsers(),
     prisma.region.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } }),
     prisma.church.findMany({
       select: { id: true, church_name: true, church_code: true },
       orderBy: { church_code: 'asc' },
     }),
+    prisma.pastorate.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } }),
   ])
 
-  // 🛡️ Pass viewerRole to the table for UI defense-in-depth
-  return <UsersTable users={users} regions={regions} churches={churches} viewerRole={dbUser.role} />
+  return (
+    <UsersTable 
+      users={users} 
+      regions={regions} 
+      churches={churches} 
+      pastorates={pastorates} 
+      viewerRole={dbUser.role} 
+    />
+  )
 }
 
 export default function UsersPage() {
@@ -43,7 +48,7 @@ export default function UsersPage() {
       <div>
         <h1 className="text-heading-2 font-bold text-foreground">User Management</h1>
         <p className="mt-xs text-paragraph-small text-muted-foreground">
-          Manage system access, assign roles, and invite new staff.
+          Manage system access, assign roles, and pre-provision new staff.
         </p>
       </div>
 

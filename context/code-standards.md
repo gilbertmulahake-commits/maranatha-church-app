@@ -89,6 +89,10 @@
 - **Self-scoped mutations — no guard wrapper (Unit 23):** Server actions that mutate only the acting user's own row do not need a guard function. They read `session.user.id` from Supabase and use it as the target ID — self-scope is enforced by construction (the action accepts no user-id argument). Three current instances, all in `lib/actions/user-actions.ts`: `clearPasswordResetFlag`, `updatePasswordAndClearFlag`, and `updateUserProfile`. A `verifySelfProfileUpdate()` guard was considered for Unit 23 and deliberately rejected: adding a guard to a self-scoped action invites a future caller to pass a user id "for consistency," at which point the guard becomes the only thing preventing cross-user edits. Keeping the signature argument-free makes the safety property structural, not defensive.
 - **Separation of Duties:** `FINANCE_ADMIN` handles money; `OPERATIONS_ADMIN` handles registry/users. Neither can do the other's job. `SYSTEM_ADMIN` can do both. **Registry deletion requests follow registry authority** — proposed by Regional, approved by Operations-domain National (see `architecture.md` § 4 Separation of Duties for the full distinction from financial write-off authority).
 
+### Modular Role Predicates (Unit 27)
+- **Never** use hardcoded string checks (e.g., `role === 'NATIONAL_SECRETARY'`) for RBAC in server actions or components. 
+- **Always** use or create a predicate in `lib/auth/roles.ts` (e.g., `isNationalSecretary(role)`). This ensures that if the client ever wants to merge roles (e.g., giving the Operations Admin all Secretary privileges), it is a one-line change in the predicate file rather than a system-wide code refactor.
+
 ## Known ESLint Configuration Gaps
 - **`argsIgnorePattern` is NOT set.** Underscore-prefixed parameters (e.g., `_options`) are still flagged as unused. Use `void` to mark intentionally unused parameters, or remove them entirely.
 - **`@typescript-eslint/no-explicit-any` is enforced.** Never use `any`. Use `unknown` + narrowing, or define an explicit type.
