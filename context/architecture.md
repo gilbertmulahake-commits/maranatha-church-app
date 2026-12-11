@@ -79,7 +79,8 @@
 
 ## 3. Storage Model
 - **Supabase (PostgreSQL):** Stores core relational data: Regions, Churches, Payments, Users, Regional Scores, `PaymentAllocation`, `UnmatchedPayment`, `ResolutionPattern`, `WriteOff`, `PendingPayment`, `ChurchDeletionRequest`, and `AuditLog`.
-- **No Blob Storage Needed:** All data is structured and relational. (Manual entry attachments via URL field only — blob upload deferred).
+- **No Blob Storage for Financial Data:** All financial data is structured and relational. (Manual entry attachments via URL field only — blob upload deferred).
+- **Blob Storage Exception (Unit 23.6):** Profile photos are the sole exception. They are uploaded to Supabase Storage in a public bucket named `avatars` under the path `avatars/{userId}/{timestamp}-{filename}`. Public read access is allowed, but RLS restricts INSERT/UPDATE/DELETE to the authenticated user's own folder.
 
 ## 4. Auth and Access Model
 *Strict Hierarchical Access: National HQ → Region → Church*

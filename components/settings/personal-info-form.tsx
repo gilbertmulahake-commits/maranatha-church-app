@@ -1,17 +1,18 @@
 'use client'
 
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useState, useRef, type ChangeEvent, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Camera } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
-import { updateUserProfile, type UserProfile } from '@/lib/actions/user-actions'
+import { updateUserProfile, uploadProfilePhoto, type UserProfile } from '@/lib/actions/user-actions'
 
 export function PersonalInfoForm({ profile }: { profile: UserProfile }) {
   const router = useRouter()
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [firstName, setFirstName] = useState(profile.first_name ?? '')
   const [lastName, setLastName] = useState(profile.last_name ?? '')
@@ -19,14 +20,24 @@ export function PersonalInfoForm({ profile }: { profile: UserProfile }) {
   const [bio, setBio] = useState(profile.bio ?? '')
   const [saving, setSaving] = useState(false)
 
+  // Photo state
+  const [photoFile, setPhotoFile] = useState<File | null>(null)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [uploadingPhoto, setUploadingPhoto] = useState(false)
+
   const isDirty =
     firstName !== (profile.first_name ?? '') ||
     lastName !== (profile.last_name ?? '') ||
     phone !== (profile.phone ?? '') ||
     bio !== (profile.bio ?? '')
 
-  // beforeunload guard while the form has unsaved changes.
-  // No setState in this effect body - complies with react-hooks/set-state-in-effect.
+  // Cleanup object URL on unmount or when preview changes
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl)
+    }
+  }, [previewUrl])
+
   useEffect(() => {
     if (!isDirty) return
     const handler = (e: BeforeUnloadEvent) => {
@@ -36,6 +47,61 @@ export function PersonalInfoForm({ profile }: { profile: UserProfile }) {
     window.addEventListener('beforeunload', handler)
     return () => window.removeEventListener('beforeunload', handler)
   }, [isDirty])
+
+  // Compute initials for fallback
+  const getInitials = () => {
+    const first = firstName.trim() || profile.first_name || ''
+    const last = lastName.trim() || profile.last_name || ''
+    if (first || last) return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase()
+    return profile.email.charAt(0).toUpperCase()
+  }
+
+  function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    // Client-side validation
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error('File size must be less than 2MB.')
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
+    const validTypes = ['image/jpeg', 'image/png', 'image/webp']
+    if (!validTypes.includes(file.type)) {
+      toast.error('File must be a JPEG, PNG, or WEBP image.')
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
+
+    setPhotoFile(file)
+    setPreviewUrl(URL.createObjectURL(file))
+  }
+
+  async function handlePhotoUpload() {
+    if (!photoFile || uploadingPhoto) return
+    setUploadingPhoto(true)
+
+    try {
+      const fd = new FormData()
+      fd.append('photo', photoFile)
+
+      const result = await uploadProfilePhoto(fd)
+      
+      if ('error' in result) {
+        toast.error(result.error)
+      } else {
+        toast.success('Profile photo updated')
+        setPhotoFile(null)
+        setPreviewUrl(null)
+        if (fileInputRef.current) fileInputRef.current.value = ''
+        router.refresh() // Refresh server components to show new photo
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to upload photo')
+    } finally {
+      setUploadingPhoto(false)
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -62,6 +128,8 @@ export function PersonalInfoForm({ profile }: { profile: UserProfile }) {
     }
   }
 
+  const currentAvatarUrl = previewUrl || profile.profile_photo_url
+
   return (
     <Card className="w-full min-w-0">
       <CardHeader>
@@ -69,6 +137,68 @@ export function PersonalInfoForm({ profile }: { profile: UserProfile }) {
         <CardDescription>Update the personal details associated with your account.</CardDescription>
       </CardHeader>
       <CardContent className="min-w-0">
+        
+        {/* Photo Upload Section */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-6 mb-8 pb-8 border-b border-border">
+          <div className="relative group">
+            <div className="h-24 w-24 rounded-full overflow-hidden bg-muted flex items-center justify-center border border-border shadow-sm">
+              {currentAvatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img 
+                  src={currentAvatarUrl} 
+                  alt="Profile preview" 
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span className="text-heading-3 font-bold text-muted-foreground">
+                  {getInitials()}
+                </span>
+              )}
+            </div>
+            {uploadingPhoto && (
+              <div className="absolute inset-0 bg-background/80 rounded-full flex items-center justify-center">
+                <Loader2 className="h-6 w-6 animate-spin text-primary" />
+              </div>
+            )}
+          </div>
+          
+          <div className="flex flex-col gap-2">
+            <p className="text-paragraph-small font-medium text-foreground">Profile Photo</p>
+            <p className="text-xs text-muted-foreground mb-1">JPEG, PNG or WEBP. Max 2MB.</p>
+            <input 
+              type="file" 
+              ref={fileInputRef} 
+              onChange={handleFileChange} 
+              accept="image/jpeg, image/png, image/webp" 
+              className="hidden" 
+            />
+            <div className="flex items-center gap-2">
+              <Button 
+                type="button" 
+                variant="outline" 
+                size="sm" 
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploadingPhoto}
+              >
+                <Camera className="mr-2 h-4 w-4" />
+                {profile.profile_photo_url ? 'Change Photo' : 'Upload Photo'}
+              </Button>
+              {photoFile && (
+                <Button 
+                  type="button" 
+                  size="sm"
+                  onClick={handlePhotoUpload}
+                  disabled={uploadingPhoto}
+                  className="bg-primary hover:bg-primary/90 text-primary-foreground"
+                >
+                  {uploadingPhoto ? 'Uploading...' : 'Save Photo'}
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Personal Info Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 @[600px]:grid-cols-2 gap-md">
             <div>
