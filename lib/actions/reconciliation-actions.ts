@@ -8,6 +8,7 @@ import { recordResolution } from '@/lib/utils/matching'
 import { verifyReconciliationAccess } from '@/lib/auth/guards'
 import { getExpectedUpToDate } from '@/lib/utils/financial'
 import { computeExpectedPeriods, calculateAllocations } from '@/lib/utils/allocation'
+import { writePaymentTx } from '@/lib/payments/ledger-writer'
 import { 
   FOUR_EYES_THRESHOLD, 
   PRISMA_TRANSACTION_TIMEOUT, 
@@ -218,35 +219,31 @@ export async function resolveUnmatched(params: {
     // ===== ROUTE B: Direct Resolution =====
     const newPayment = await prisma.$transaction(
       async (tx) => {
-        const payment = await tx.payment.create({
-          data: {
+        const result = await writePaymentTx(
+          tx,
+          {
             church_id: params.churchId,
             transaction_id: unmatched.bank_reference,
             payment_type: params.allocations[0]?.allocation_type ?? 'Annual',
             amount_paid: amount,
             payment_date: unmatched.created_at,
             payment_method: 'Bank_Transfer',
-            status: 'Paid',
             source: 'Resolved',
-            month_covered: unmatched.created_at.toLocaleString('default', {
-              month: 'long',
-              year: 'numeric',
-            }),
             billing_year:
               params.allocations[0]?.billing_year ?? new Date().getFullYear(),
           },
-        })
+          params.allocations.map((a) => ({
+            allocation_type: a.allocation_type,
+            billing_year: a.billing_year,
+            billing_month: a.billing_month,
+            amount: a.amount,
+          }))
+        )
 
-        if (params.allocations.length > 0) {
-          await tx.paymentAllocation.createMany({
-            data: params.allocations.map((a) => ({
-              payment_id: payment.id,
-              allocation_type: a.allocation_type,
-              billing_year: a.billing_year,
-              billing_month: a.billing_month,
-              amount: a.amount,
-            })),
-          })
+        if (result.status === 'duplicate') {
+          // Roll back — an UnmatchedPayment update pointing at a non-existent
+          // payment would be worse than a clean error.
+          throw new Error('DUPLICATE_PAYMENT_ON_RESOLVE')
         }
 
         await tx.unmatchedPayment.update({
@@ -254,13 +251,13 @@ export async function resolveUnmatched(params: {
           data: {
             status: 'Resolved',
             assigned_church_id: params.churchId,
-            assigned_payment_id: payment.id,
+            assigned_payment_id: result.payment.id,
             reviewed_by: actorEmail,
             reviewed_at: new Date(),
           },
         })
 
-        return payment
+        return result.payment
       },
       { timeout: PRISMA_TRANSACTION_TIMEOUT }
     )
@@ -296,6 +293,12 @@ export async function resolveUnmatched(params: {
     revalidatePath('/dashboard/payments')
     return { success: true, requiresApproval: false, paymentId: newPayment.id }
   } catch (error) {
+    if (error instanceof Error && error.message === 'DUPLICATE_PAYMENT_ON_RESOLVE') {
+      return {
+        error:
+          'A payment with this bank reference already exists. It may have been received via webhook. Investigate before resolving.',
+      }
+    }
     const message =
       error instanceof Error ? error.message : 'Failed to resolve unmatched payment'
     return { error: message }

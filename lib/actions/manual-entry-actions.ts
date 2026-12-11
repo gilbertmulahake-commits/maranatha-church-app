@@ -12,6 +12,7 @@ import {
 import type { AllocationInput } from '@/lib/actions/reconciliation-actions'
 import { computeExpectedPeriods, calculateAllocations } from '@/lib/utils/allocation'
 import { FOUR_EYES_THRESHOLD, PRISMA_TRANSACTION_TIMEOUT } from '@/lib/constants'
+import { writePaymentTx } from '@/lib/payments/ledger-writer'
 
 const manualEntrySchema = z.object({
   church_id: z.string().min(1, 'Church is required'),
@@ -83,12 +84,6 @@ export async function createManualEntry(formData: FormData) {
       return { error: 'Cannot create payments for a defunct church' }
     }
 
-    // Idempotency — no duplicate references
-    const existing = await prisma.payment.findUnique({
-      where: { transaction_id: data.transaction_id },
-    })
-    if (existing) return { error: 'A payment with this reference already exists' }
-
     const needsApproval = data.amount >= FOUR_EYES_THRESHOLD
     const paymentDate = new Date(data.payment_date)
 
@@ -136,40 +131,36 @@ export async function createManualEntry(formData: FormData) {
     }
 
     // ===== ROUTE B: Direct Creation =====
-    const newPayment = await prisma.$transaction(
+    const result = await prisma.$transaction(
       async (tx) => {
-        const payment = await tx.payment.create({
-          data: {
+        return writePaymentTx(
+          tx,
+          {
             church_id: data.church_id,
             transaction_id: data.transaction_id,
             payment_type: allocations[0].allocation_type,
             amount_paid: data.amount,
             payment_date: paymentDate,
             payment_method: data.payment_method,
-            status: 'Paid',
             source: 'Manual',
-            month_covered: paymentDate.toLocaleString('default', {
-              month: 'long',
-              year: 'numeric',
-            }),
             billing_year: allocations[0].billing_year,
           },
-        })
-
-        await tx.paymentAllocation.createMany({
-          data: allocations.map((a) => ({
-            payment_id: payment.id,
+          allocations.map((a) => ({
             allocation_type: a.allocation_type,
             billing_year: a.billing_year,
             billing_month: a.billing_month,
             amount: a.amount,
-          })),
-        })
-
-        return payment
+          }))
+        )
       },
       { timeout: PRISMA_TRANSACTION_TIMEOUT }
     )
+
+    if (result.status === 'duplicate') {
+      return { error: 'A payment with this reference already exists' }
+    }
+
+    const newPayment = result.payment
 
     await logAudit({
       action: 'MANUAL_PAYMENT_CREATED',
@@ -312,37 +303,35 @@ export async function approvePendingPayment(pendingId: string) {
 
         const paymentSource = linkedUnmatched ? 'Resolved' : 'Manual'
 
-        const payment = await tx.payment.create({
-          data: {
+        const result = await writePaymentTx(
+          tx,
+          {
             church_id: pending.church_id,
             transaction_id: pending.transaction_id,
             payment_type: allocations[0].allocation_type,
             amount_paid: pending.amount,
             payment_date: pending.payment_date,
             payment_method: pending.payment_method as 'Cash' | 'Cheque' | 'Bank_Transfer',
-            status: 'Paid',
             source: paymentSource,
-            month_covered: pending.payment_date.toLocaleString('default', {
-              month: 'long',
-              year: 'numeric',
-            }),
             billing_year: allocations[0].billing_year,
           },
-        })
-
-        await tx.paymentAllocation.createMany({
-          data: allocations.map((a) => ({
-            payment_id: payment.id,
+          allocations.map((a) => ({
             allocation_type: a.allocation_type,
             billing_year: a.billing_year,
             billing_month: a.billing_month,
             amount: a.amount,
-          })),
-        })
+          }))
+        )
+
+        if (result.status === 'duplicate') {
+          // Roll back the PendingPayment claim — the Payment write failed
+          // with a duplicate key. The outer catch translates the error.
+          throw new Error('DUPLICATE_PAYMENT_ON_APPROVE')
+        }
 
         await tx.pendingPayment.update({
           where: { id: pendingId },
-          data: { resulting_payment_id: payment.id },
+          data: { resulting_payment_id: result.payment.id },
         })
 
         // 🚨 FIX (Bug 1): Mark the unmatched record as resolved
@@ -351,12 +340,12 @@ export async function approvePendingPayment(pendingId: string) {
             where: { id: linkedUnmatched.id },
             data: {
               status: 'Resolved',
-              assigned_payment_id: payment.id,
+              assigned_payment_id: result.payment.id,
             },
           })
         }
 
-        return payment
+        return result.payment
       },
       { timeout: PRISMA_TRANSACTION_TIMEOUT }
     )
@@ -386,6 +375,9 @@ export async function approvePendingPayment(pendingId: string) {
     revalidatePath('/dashboard/payments')
     return { success: true, paymentId: newPayment.id }
   } catch (error) {
+    if (error instanceof Error && error.message === 'DUPLICATE_PAYMENT_ON_APPROVE') {
+      return { error: 'A payment with this reference already exists' }
+    }
     const message = error instanceof Error ? error.message : 'Failed to approve'
     return { error: message }
   }

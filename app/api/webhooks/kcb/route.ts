@@ -1,10 +1,13 @@
 import { sendSms } from '@/lib/actions/sms-actions'
 import { NextResponse } from 'next/server'
+import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { z } from 'zod'
 import { computeExpectedPeriods, calculateAllocations } from '@/lib/utils/allocation'
 import { logAudit } from '@/lib/actions/audit-actions'
 import { suggestMatches } from '@/lib/utils/matching'
+import { writePaymentTx } from '@/lib/payments/ledger-writer'
+import { PRISMA_TRANSACTION_TIMEOUT } from '@/lib/constants'
 
 const kcbWebhookSchema = z.object({
   TransID: z.string(),
@@ -32,22 +35,14 @@ export async function POST(request: Request) {
     const { TransID, TransAmount, BillRefNumber, MSISDN, TransTime, payment_type, billing_year } =
       validatedData.data
 
-    // 1. Idempotency — check both Payment AND UnmatchedPayment
-    const [existingPayment, existingUnmatched] = await Promise.all([
-      prisma.payment.findUnique({ where: { transaction_id: TransID } }),
-      prisma.unmatchedPayment.findUnique({ where: { bank_reference: TransID } }),
-    ])
-
-    if (existingPayment || existingUnmatched) {
-      return NextResponse.json(
-        { message: 'Transaction already received (Idempotent)' },
-        { status: 200 }
-      )
-    }
-
-    // 2. Find the church + load existing allocations
-    const church = await prisma.church.findUnique({
-      where: { church_code: BillRefNumber },
+    // 1. Find the church + load existing allocations.
+    //    Fix 6: soft-deleted churches must not receive new payments —
+    //    matches createManualEntry behaviour.
+    const church = await prisma.church.findFirst({
+      where: {
+        church_code: BillRefNumber,
+        deleted_at: null,
+      },
       include: {
         payments: {
           include: { allocations: true },
@@ -55,24 +50,52 @@ export async function POST(request: Request) {
       },
     })
 
-    // 3. UNMATCHED BRANCH — capture for human review, return 200 so bank stops retrying
+    // 2. UNMATCHED BRANCH — cross-table rescue then capture for human review
     if (!church) {
+      // Fix 1: cross-table rescue. If a Payment already exists for this TransID,
+      // this arrival is a duplicate of a previously-resolved payment (or a
+      // church that was soft-deleted after the first arrival). Return 200.
+      const existingPayment = await prisma.payment.findUnique({
+        where: { transaction_id: TransID },
+        select: { id: true },
+      })
+      if (existingPayment) {
+        return NextResponse.json(
+          { message: 'Transaction already received (Idempotent)' },
+          { status: 200 }
+        )
+      }
+
       const suggestions = await suggestMatches(BillRefNumber, 3)
       const topSuggestion = suggestions[0]
 
-      const unmatched = await prisma.unmatchedPayment.create({
-        data: {
-          bank_reference: TransID,
-          bank_name: 'KCB',
-          raw_bill_ref: BillRefNumber,
-          amount: TransAmount,
-          payer_phone: MSISDN,
-          raw_payload: body,
-          status: 'Pending',
-          suggested_church_id: topSuggestion?.church_id ?? null,
-          confidence_score: topSuggestion?.confidence ?? null,
-        },
-      })
+      let unmatched
+      try {
+        unmatched = await prisma.unmatchedPayment.create({
+          data: {
+            bank_reference: TransID,
+            bank_name: 'KCB',
+            raw_bill_ref: BillRefNumber,
+            amount: TransAmount,
+            payer_phone: MSISDN,
+            raw_payload: body,
+            status: 'Pending',
+            suggested_church_id: topSuggestion?.church_id ?? null,
+            confidence_score: topSuggestion?.confidence ?? null,
+          },
+        })
+      } catch (err) {
+        if (
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === 'P2002'
+        ) {
+          return NextResponse.json(
+            { message: 'Transaction already received (Idempotent)' },
+            { status: 200 }
+          )
+        }
+        throw err
+      }
 
       await logAudit({
         action: 'UNMATCHED_PAYMENT_CAPTURED',
@@ -98,10 +121,10 @@ export async function POST(request: Request) {
       )
     }
 
-    // 4. Parse transaction date ONCE
+    // 3. Parse transaction date ONCE
     const transDate = new Date(TransTime)
 
-    // 5. Flatten existing allocations
+    // 4. Flatten existing allocations
     const existingAllocations = church.payments.flatMap((p) =>
       p.allocations.map((a) => ({
         allocation_type: a.allocation_type,
@@ -111,7 +134,7 @@ export async function POST(request: Request) {
       }))
     )
 
-    // 6. Compute allocations
+    // 5. Compute allocations
     let allocations: ReturnType<typeof calculateAllocations>
 
     if (payment_type === 'Auto') {
@@ -136,45 +159,42 @@ export async function POST(request: Request) {
 
     const storedPaymentType = payment_type === 'Auto' ? 'Annual' : payment_type
 
-    // 7. Create Payment + Allocations in ONE atomic transaction
-    const newPayment = await prisma.$transaction(
+    // 6. Create Payment + Allocations via the ledger writer (inside one transaction)
+    const result = await prisma.$transaction(
       async (tx) => {
-        const payment = await tx.payment.create({
-          data: {
+        return writePaymentTx(
+          tx,
+          {
             church_id: church.id,
             transaction_id: TransID,
             payment_type: storedPaymentType,
             amount_paid: TransAmount,
             payment_date: transDate,
             payment_method: 'M_Pesa',
-            status: 'Paid',
             source: 'Webhook',
-            month_covered: transDate.toLocaleString('default', {
-              month: 'long',
-              year: 'numeric',
-            }),
             billing_year: billing_year || transDate.getFullYear(),
           },
-        })
-
-        if (allocations.length > 0) {
-          await tx.paymentAllocation.createMany({
-            data: allocations.map((alloc) => ({
-              payment_id: payment.id,
-              allocation_type: alloc.allocation_type,
-              billing_year: alloc.billing_year,
-              billing_month: alloc.billing_month,
-              amount: alloc.amount,
-            })),
-          })
-        }
-
-        return payment
+          allocations.map((a) => ({
+            allocation_type: a.allocation_type,
+            billing_year: a.billing_year,
+            billing_month: a.billing_month,
+            amount: a.amount,
+          }))
+        )
       },
-      { timeout: 15000 }
+      { timeout: PRISMA_TRANSACTION_TIMEOUT }
     )
 
-    // 8. Audit Log (after transaction, never inside)
+    if (result.status === 'duplicate') {
+      return NextResponse.json(
+        { message: 'Transaction already received (Idempotent)' },
+        { status: 200 }
+      )
+    }
+
+    const newPayment = result.payment
+
+    // 7. Audit Log (after transaction, never inside)
     await logAudit({
       action: 'PAYMENT_RECEIVED',
       entity: 'Payment',
@@ -195,11 +215,11 @@ export async function POST(request: Request) {
       },
     })
 
-    // 9. Automated SMS receipt
+    // 8. Automated SMS receipt
     const smsMessage = `Payment of KES ${TransAmount.toLocaleString()} for ${church.church_name} (${BillRefNumber}) received. Ref: ${TransID}. Thank you. - Maranatha`
     await sendSms(MSISDN, smsMessage, 'Receipt')
 
-    // 10. Return success
+    // 9. Return success
     return NextResponse.json(
       {
         message: 'Payment successfully reconciled',

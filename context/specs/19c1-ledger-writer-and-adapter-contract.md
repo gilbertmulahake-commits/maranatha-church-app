@@ -153,8 +153,9 @@ The contract is deliberately shaped so that:
   provider`. **Unknown providers are rejected before JSON parsing.**
 - Validates the raw body with a permissive Zod schema. Full per-provider
   schema lives in the adapter — implemented in 19c.2.
-- Reads `BANK_ADAPTER_MODE` from env. Returns `501 Not Implemented` in 19c.1
-  regardless of mode.
+- Returns `501 Not Implemented` unconditionally in 19c.1. No env var read —
+  19c.2 will gate behaviour on `PAYMENT_PROVIDER_MODE` (sandbox / live /
+  disabled), not `BANK_ADAPTER_MODE`.
 - **Does not write any `Payment`.** The write path stays inside the ledger
   writer only.
 
@@ -173,10 +174,17 @@ many existing `Manual` intents (`provider_request_id = NULL`) are unaffected.
 
 ### Doc-sync
 
-`context/specs/00-build-plan.md` § 19d references `PAYMENT_PROVIDER_MODE=live`.
-`architecture.md` § 1 and the shipped 23.5 System page both use
-`BANK_ADAPTER_MODE`. Amend the one build-plan reference to
-`BANK_ADAPTER_MODE=live`.
+Two env vars, two concerns:
+
+- `BANK_ADAPTER_MODE` — C2B webhook adapter. Read by 23.5's System page.
+  Present in `.env.example` under APP CONFIGURATION. Not touched by 19c.1.
+- `PAYMENT_PROVIDER_MODE` — STK Push master switch. In `.env.example:45`
+  but not yet consumed by code; 19c.2 will read it. **Build plan § 19d's
+  `PAYMENT_PROVIDER_MODE=live` reference is correct and unchanged.**
+
+Historical specs (`19-Guided Payment Flow - Pay Now Wizard.md`) intentionally
+retain their original `PAYMENT_PROVIDER_MODE` references — they are records
+of what was true when they shipped, not live documentation.
 
 ## Implementation (including Dependencies)
 
@@ -229,14 +237,29 @@ block, and `prisma/migrations/*` except the new folder this unit adds. Note:
 `lib/utils.ts` receives one additive export (`formatMonthYear`) — the
 `extendTailwindMerge` block is untouched.
 
-**Env vars:**
+**Env vars — two distinct controls, both out of 19c.1 scope:**
 
-- `BANK_ADAPTER_MODE` — the canonical name. Build plan's
-  `PAYMENT_PROVIDER_MODE` reference is amended.
+- `BANK_ADAPTER_MODE` — C2B webhook adapter mode (`mock | sandbox | live`).
+  Read by `app/dashboard/settings/system/page.tsx` (23.5 System page).
+  Present in `.env.example` under APP CONFIGURATION. Not touched by 19c.1.
+- `PAYMENT_PROVIDER_MODE` — STK Push master switch (`sandbox | live |
+  disabled`). Introduced by the 19b spec, not yet consumed by code. 19c.2
+  will gate the STK callback route on this value. Not touched by 19c.1.
 - `APP_URL` — used by 19c.2 adapters to build the callback URL. Referenced in
   the adapter contract comments; not used at runtime in 19c.1.
-- No new env vars required for 19c.1 to ship. `ACTIVE_STK_BANK` and
-  `JENGA_PRIVATE_KEY_PEM` are 19c.2.
+- `ACTIVE_STK_BANK` and `JENGA_PRIVATE_KEY_PEM` — 19c.2.
+
+**Historical note (19c.1 amendment correction):** an earlier draft of this
+spec incorrectly stated that `BANK_ADAPTER_MODE` and `PAYMENT_PROVIDER_MODE`
+were the same toggle and proposed amending the build plan. They are
+different env vars controlling different subsystems. The build plan's
+`PAYMENT_PROVIDER_MODE=live` reference is correct and was reverted to its
+original form.
+
+**Further correction:** the same draft claimed `.env.example` was missing
+`BANK_ADAPTER_MODE` entirely. That was unverified — the file already had it
+in the APP CONFIGURATION section. A duplicate block accidentally added during
+amendment was removed. No `.env.example` change survives this unit.
 
 **Packages — none installed.** No new dependencies. `@prisma/client` already
 exports `Prisma.PrismaClientKnownRequestError`, which the writer uses for
@@ -837,14 +860,10 @@ import { writePaymentTx } from '@/lib/payments/ledger-writer'
 
 **10. `context/specs/00-build-plan.md`**
 
-One-line amend in § 19d:
-
-```diff
-- **19d (Unit 19.5) — Go-live:** Production credentials,
-- `PAYMENT_PROVIDER_MODE=live`, IP-allowlist callbacks, rate-limit monitoring.
-+ **19d (Unit 19.5) — Go-live:** Production credentials,
-+ `BANK_ADAPTER_MODE=live`, IP-allowlist callbacks, rate-limit monitoring.
-```
+**No change.** An earlier draft of this spec proposed amending § 19d from
+`PAYMENT_PROVIDER_MODE=live` to `BANK_ADAPTER_MODE=live`. That was incorrect —
+they are different env vars. The build plan retains its original
+`PAYMENT_PROVIDER_MODE=live` reference.
 
 **11. `context/progress-tracker.md`**
 
@@ -858,7 +877,7 @@ New Session Notes entry recording:
   Recorded so no future session repeats the error.
 - Invariant 3 schema enforcement landed (`provider_request_id` unique
   composite).
-- `BANK_ADAPTER_MODE` is the canonical env var; build plan amended.
+- **Env var correction:** `BANK_ADAPTER_MODE` (C2B) and `PAYMENT_PROVIDER_MODE` (STK Push) are distinct. Build plan retains `PAYMENT_PROVIDER_MODE=live`. `.env.example` already contained both; no changes needed there.
 - **Fix 6 surfaced during amendment:** webhook accepted payments for
   soft-deleted churches — added `deleted_at: null` to the church lookup.
 - **Operational hazard — Windows CMD `git grep` truncation:** inline
@@ -911,7 +930,7 @@ the next step is issued.
       **exactly one code result**: `lib/payments/ledger-writer.ts:<line>`.
       Zero matches in `app/` or `lib/actions/`.
 - [ ] `git grep -n "PAYMENT_PROVIDER_MODE" > out.txt && type out.txt` returns
-      **zero** results.
+      references in `00-build-plan.md`, `.env.example`, and historical specs — zero hits in `app/` or `lib/` (code does not read it yet).
 - [ ] `git grep -n "BANK_ADAPTER_MODE" > out.txt && type out.txt` returns
       references in `architecture.md`, `app/dashboard/settings/system/page.tsx`,
       and `00-build-plan.md`.

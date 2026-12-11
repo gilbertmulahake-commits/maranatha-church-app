@@ -282,7 +282,7 @@ model PaymentIntent {
   @@index([church_id, status])
   @@index([expires_at])
   @@index([channel, status])
-  @@index([provider_request_id])
+  @@unique([channel, provider_request_id])
 }
 
 // --- UNIT 20.6 MODELS ---
