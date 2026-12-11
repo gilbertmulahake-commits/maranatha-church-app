@@ -419,7 +419,7 @@ Update this table whenever a measurement changes — it is the living record of 
 "scales" means for this system right now.
 
 ## Session Notes
-- **Current Branch:** `main` at `047faeb` (PR #64 Unit 23.5 System Configuration merged).
+- **Current Branch:** `main` at `a5ef505` (PR #65 Unit 19c.1 Ledger Writer merged).
 - **Migration Head:** `20261123010107_add_church_deletion_request` (advanced from `20261121145153_add_church_soft_delete` in B1 commit `7d2fc87`). **Production deploy status:** applied via Vercel auto-`migrate deploy` on merge of PR #62 (`60b82fd`). Verified post-merge: 13 migrations, up to date.
 - **Production Backfill:** `UPDATE "Payment" SET source='Webhook' WHERE source IS NULL;` has been applied successfully to production (verified 18 Webhook, 2 Manual).
 - **AGENTS.md:** Updated to reflect 4 mandatory spec sections (Goal, Design, Implementation (including Dependencies), Verification) and standardized filename `project-overview.md`.
