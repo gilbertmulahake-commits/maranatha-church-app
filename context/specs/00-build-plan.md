@@ -192,6 +192,8 @@ Not originally planned, but necessary to fix production bugs discovered after de
     - **No editable persistence** in 23.5 — editing org-level config requires a `SystemConfig` model, which is a schema unit and will be scheduled separately.
     - **Two exclusions from the old item 28:** *Users* tab stays its own operational surface (`/dashboard/users`) — folding it in would dilute the Unit 16.5 separation of duties; *SMS Templates* requires a `SmsTemplate` model — a schema unit, deferred.
     - **Fee amounts:** extracted in Unit 20.7. `ANNUAL_FEE` (5,000), `MONTHLY_FEE` (500), and `ANNUAL_FEE_DUE_THROUGH_MONTH` (3 — March) live in `lib/constants.ts`. Card 1 "Financial Controls" now renders the two fee rows at the top.
+28.2. **Unit 23.6: Profile Photo Upload** — ✅ COMPLETE (gate 32/32)
+    - Implements binary storage exception in Supabase Storage (`avatars` bucket). Adds self-scoped `uploadProfilePhoto` server action with 2MB limit and MIME validation. Replaces initials with uploaded avatars in the Settings profile card and sidebar navigation.
 29. **Unit 24: 2FA for National HQ + SYSTEM_ADMIN**
 30. **Unit 25: Dynamic Fund Architecture** (Migrate `PaymentType` enum → `Fund` table)
 31. **Unit 26: Pastorate Layer Activation** (Pending Ministry decision)
