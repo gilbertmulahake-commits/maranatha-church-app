@@ -65,6 +65,7 @@ async function AuthenticatedLayout({ children }: { children: React.ReactNode }) 
           userEmail={user.email}
           firstName={dbUser?.first_name ?? null}
           lastName={dbUser?.last_name ?? null}
+          profilePhotoUrl={dbUser?.profile_photo_url ?? null}
           unresolvedCount={unresolvedCount}
           pendingDeletionCount={pendingDeletionCount}
         />

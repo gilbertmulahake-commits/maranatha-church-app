@@ -43,6 +43,7 @@ export function AppSidebar({
   userEmail,
   firstName,
   lastName,
+  profilePhotoUrl,
   unresolvedCount = 0,
   pendingDeletionCount = 0,
 }: {
@@ -50,6 +51,7 @@ export function AppSidebar({
   userEmail?: string
   firstName?: string | null
   lastName?: string | null
+  profilePhotoUrl?: string | null
   unresolvedCount?: number
   pendingDeletionCount?: number
 }) {
@@ -121,7 +123,7 @@ export function AppSidebar({
   const user = {
     name: displayName || userEmail?.split('@')[0] || 'User',
     email: userEmail || 'user@maranatha.org',
-    avatar: '',
+    avatar: profilePhotoUrl || undefined,
     role: role || 'CHURCH_TREASURER',
   }
 

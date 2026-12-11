@@ -17,6 +17,13 @@ export function ProfileCard({ profile }: { profile: UserProfile }) {
       .join(' ')
   }
 
+  const getInitials = () => {
+    const first = profile.first_name?.trim() || ''
+    const last = profile.last_name?.trim() || ''
+    if (first || last) return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase()
+    return profile.email.charAt(0).toUpperCase()
+  }
+
   return (
     <Card className="h-full w-full min-w-0">
       <CardHeader>
@@ -27,6 +34,33 @@ export function ProfileCard({ profile }: { profile: UserProfile }) {
       </CardHeader>
 
       <CardContent className="space-y-6 min-w-0">
+        
+        {/* Avatar Section */}
+        <div className="flex items-center gap-4 pb-6 border-b border-border">
+          <div className="h-16 w-16 rounded-full overflow-hidden bg-muted flex items-center justify-center border border-border shadow-sm shrink-0">
+            {profile.profile_photo_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img 
+                src={profile.profile_photo_url} 
+                alt="Profile" 
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <span className="text-heading-4 font-bold text-muted-foreground">
+                {getInitials()}
+              </span>
+            )}
+          </div>
+          <div>
+            <p className="text-paragraph font-bold text-foreground">
+              {profile.first_name || profile.last_name 
+                ? `${profile.first_name || ''} ${profile.last_name || ''}`.trim() 
+                : 'User'}
+            </p>
+            <p className="text-xs text-muted-foreground">{formatRole(profile.role)}</p>
+          </div>
+        </div>
+
         <div className="flex items-start gap-3 min-w-0">
           <div className="mt-0.5 rounded-md bg-muted p-2 shrink-0">
             <Mail className="h-4 w-4 text-muted-foreground" />
@@ -86,7 +120,8 @@ export function ProfileCard({ profile }: { profile: UserProfile }) {
             </div>
           </div>
         )}
-              {profile.bio && (
+        
+        {profile.bio && (
           <div>
             <p className="text-paragraph-small font-medium text-foreground">Bio</p>
             <p className="text-paragraph-small text-muted-foreground whitespace-pre-wrap break-words">

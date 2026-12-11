@@ -27,6 +27,15 @@ function formatRole(role: string) {
   return role.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
+// Helper to get initials from a full name
+function getInitials(name: string) {
+  const parts = name.trim().split(' ')
+  if (parts.length > 1) {
+    return `${parts[0].charAt(0)}${parts[parts.length - 1].charAt(0)}`.toUpperCase()
+  }
+  return name.substring(0, 2).toUpperCase()
+}
+
 export function NavUser({
   user,
 }: {
@@ -67,7 +76,7 @@ export function NavUser({
                 <Avatar className="h-8 w-8 rounded-lg">
                   <AvatarImage src={user.avatar} alt={user.name} />
                   <AvatarFallback className="rounded-lg bg-primary text-primary-foreground">
-                    {user.name.substring(0, 2).toUpperCase()}
+                    {getInitials(user.name)}
                   </AvatarFallback>
                 </Avatar>
                 <div className="grid flex-1 text-left text-sm leading-tight">
@@ -92,7 +101,7 @@ export function NavUser({
                   <Avatar className="h-8 w-8 rounded-lg">
                     <AvatarImage src={user.avatar} alt={user.name} />
                     <AvatarFallback className="rounded-lg bg-primary text-primary-foreground">
-                      {user.name.substring(0, 2).toUpperCase()}
+                      {getInitials(user.name)}
                     </AvatarFallback>
                   </Avatar>
                   <div className="grid flex-1 text-left text-sm leading-tight">

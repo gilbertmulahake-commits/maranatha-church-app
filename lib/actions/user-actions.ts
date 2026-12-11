@@ -28,6 +28,7 @@ export type UserProfile = {
   last_name: string | null
   phone: string | null
   bio: string | null
+  profile_photo_url: string | null
   regionName: string | null
   churchName: string | null
 }
@@ -104,6 +105,7 @@ export async function getCurrentUserProfile(): Promise<UserProfile | null> {
     last_name: dbUser.last_name,
     phone: dbUser.phone,
     bio: dbUser.bio,
+    profile_photo_url: dbUser.profile_photo_url,
     regionName: dbUser.region?.name || null,
     churchName: dbUser.church?.church_name || null,
   }
@@ -171,6 +173,86 @@ export async function updateUserProfile(formData: FormData) {
     return { success: true }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to update profile'
+    return { error: message }
+  }
+}
+
+export async function uploadProfilePhoto(formData: FormData) {
+  try {
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return { error: 'Unauthorized' }
+
+    const file = formData.get('photo') as File
+    if (!file || file.size === 0) {
+      return { error: 'No file selected.' }
+    }
+
+    // Server-side validation
+    if (file.size > 2 * 1024 * 1024) {
+      return { error: 'File size must be less than 2MB.' }
+    }
+    const validTypes = ['image/jpeg', 'image/png', 'image/webp']
+    if (!validTypes.includes(file.type)) {
+      return { error: 'File must be a JPEG, PNG, or WEBP image.' }
+    }
+
+    const beforeUser = await prisma.user.findUnique({ where: { id: user.id } })
+    if (!beforeUser) return { error: 'User not found' }
+
+    // Sanitize filename and create path
+    const safeName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_')
+    const filePath = `${user.id}/${Date.now()}-${safeName}`
+
+    // Upload to Supabase Storage
+    const { error: uploadError } = await supabase.storage
+      .from('avatars')
+      .upload(filePath, file, { contentType: file.type, upsert: false })
+
+    if (uploadError) {
+      console.error('Upload failed:', uploadError)
+      return { error: 'Failed to upload image to storage.' }
+    }
+
+    const { data: { publicUrl } } = supabase.storage
+      .from('avatars')
+      .getPublicUrl(filePath)
+
+    // Update Prisma
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { profile_photo_url: publicUrl }
+    })
+
+    // Delete old photo if it exists
+    if (beforeUser.profile_photo_url) {
+      try {
+        // Extract the path from the old public URL
+        const oldPath = beforeUser.profile_photo_url.split('/avatars/')[1]
+        if (oldPath) {
+          await supabase.storage.from('avatars').remove([oldPath])
+        }
+      } catch (err) {
+        console.error('Failed to delete old avatar:', err)
+        // Non-blocking: proceed even if old photo deletion fails
+      }
+    }
+
+    await logAudit({
+      action: 'USER_PROFILE_UPDATED',
+      entity: 'User',
+      entityId: user.id,
+      beforeData: { profile_photo_url: beforeUser.profile_photo_url },
+      afterData: { profile_photo_url: publicUrl },
+      metadata: { type: 'avatar_upload' }
+    })
+
+    revalidatePath('/dashboard', 'layout')
+    revalidatePath('/dashboard/settings/profile')
+    
+    return { success: true, url: publicUrl }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to upload profile photo'
     return { error: message }
   }
 }
