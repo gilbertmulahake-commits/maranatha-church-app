@@ -30,6 +30,7 @@ model Pastorate {
   is_active     Boolean  @default(true)
   created_at    DateTime @default(now())
   churches      Church[]
+  users         User[]
 }
 
 model Church {
@@ -142,6 +143,11 @@ model User {
   region_id               String?
   church_id               String?
   created_at              DateTime @default(now())
+
+  // NEW: Google Workspace & Matrix Roles
+  google_workspace_id     String?  @unique
+  pastorate_id            String?
+  pastorate               Pastorate? @relation(fields: [pastorate_id], references: [id])
 
   // NEW: Bio-data
   first_name        String?
@@ -350,8 +356,10 @@ enum Role {
   OPERATIONS_ADMIN
   NATIONAL_TREASURER
   NATIONAL_OVERSEER
+  NATIONAL_SECRETARY // Add this for Phase B (Communications)
   REGIONAL_CHAIRMAN
   REGIONAL_TREASURER
+  PASTORATE_PASTOR   // Add this
   LOCAL_PASTOR
   CHURCH_TREASURER
 }

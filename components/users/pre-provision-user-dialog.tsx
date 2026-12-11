@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, UserPlus } from 'lucide-react'
-import { inviteUser } from '@/lib/actions/user-actions'
+import { preProvisionUser } from '@/lib/actions/user-actions'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -16,16 +16,18 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 
-export function InviteUserDialog({ 
+export function PreProvisionUserDialog({ 
   regions, 
-  churches 
+  churches,
+  pastorates = []
 }: { 
   regions: { id: string, name: string }[]
   churches: { id: string, church_name: string, church_code: string }[]
+  pastorates?: { id: string, name: string }[]
 }) {
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [role, setRole] = useState('REGIONAL_CHAIRMAN')
+  const [role, setRole] = useState('CHURCH_TREASURER')
   const router = useRouter()
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -33,36 +35,37 @@ export function InviteUserDialog({
     setLoading(true)
     
     const formData = new FormData(e.currentTarget)
-    const result = await inviteUser(formData)
+    const result = await preProvisionUser(formData)
     
     if (result.error) {
       toast.error(result.error)
       setLoading(false)
     } else {
-      toast.success('User invited successfully')
+      toast.success('User pre-provisioned successfully')
       setOpen(false)
       setLoading(false)
       router.refresh()
     }
   }
 
+  const isNational = role.includes('NATIONAL') || role.includes('ADMIN')
   const isRegional = role.includes('REGIONAL')
+  const isPastorate = role.includes('PASTORATE')
   const isLocal = role.includes('CHURCH') || role.includes('LOCAL')
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={
         <Button className="h-9 bg-primary hover:bg-primary/90 text-primary-foreground">
-          <UserPlus className="mr-2 h-4 w-4" /> Invite User
+          <UserPlus className="mr-2 h-4 w-4" /> Pre-Provision User
         </Button>
       } />
       
-      {/* INLINE STYLE FIX for dialog width */}
       <DialogContent style={{ maxWidth: '28rem' }}>
         <DialogHeader>
-          <DialogTitle>Invite New User</DialogTitle>
+          <DialogTitle>Pre-Provision User</DialogTitle>
           <DialogDescription>
-            Create a new account and assign their system role.
+            Create a system record for a user. They will be able to log in once their Google Workspace account is active.
           </DialogDescription>
         </DialogHeader>
 
@@ -73,24 +76,24 @@ export function InviteUserDialog({
           </div>
 
           <div>
-            <label className="block text-paragraph-small font-medium text-foreground mb-xs">Temporary Password</label>
-            <Input name="password" type="password" required minLength={6} placeholder="Min 6 characters" className="h-9" />
-          </div>
-
-          <div>
-            <label className="block text-paragraph-small font-medium text-foreground mb-xs">Role</label>
+            <label className="block text-paragraph-small font-medium text-foreground mb-xs">System Role</label>
             <select
               name="role"
               value={role}
               onChange={(e) => setRole(e.target.value)}
               className="flex h-9 w-full rounded-md border border-border bg-card px-3 py-1 text-paragraph-small text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             >
-              <option value="NATIONAL_HQ">National HQ Admin</option>
+              <option value="SYSTEM_ADMIN" disabled>System Admin (Vendor)</option>
+              <option value="NATIONAL_OVERSEER">National Overseer</option>
               <option value="NATIONAL_TREASURER">National Treasurer</option>
+              <option value="NATIONAL_SECRETARY">National Secretary</option>
+              <option value="FINANCE_ADMIN">Finance Admin</option>
+              <option value="OPERATIONS_ADMIN">Operations Admin</option>
               <option value="REGIONAL_CHAIRMAN">Regional Chairman</option>
               <option value="REGIONAL_TREASURER">Regional Treasurer</option>
-              <option value="CHURCH_TREASURER">Church Treasurer</option>
+              <option value="PASTORATE_PASTOR">Pastorate Pastor</option>
               <option value="LOCAL_PASTOR">Local Pastor</option>
+              <option value="CHURCH_TREASURER">Church Treasurer</option>
             </select>
           </div>
 
@@ -105,6 +108,22 @@ export function InviteUserDialog({
                 <option value="">Select a region...</option>
                 {regions.map(r => (
                   <option key={r.id} value={r.id}>{r.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {isPastorate && (
+            <div>
+              <label className="block text-paragraph-small font-medium text-foreground mb-xs">Assign Pastorate</label>
+              <select
+                name="pastorate_id"
+                required
+                className="flex h-9 w-full rounded-md border border-border bg-card px-3 py-1 text-paragraph-small text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              >
+                <option value="">Select a pastorate...</option>
+                {pastorates.map(p => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
               </select>
             </div>
@@ -126,9 +145,15 @@ export function InviteUserDialog({
             </div>
           )}
 
+          {isNational && !isRegional && !isLocal && (
+            <div className="rounded-md bg-muted/50 p-3 text-xs text-muted-foreground border border-border">
+              National roles do not require a specific location assignment.
+            </div>
+          )}
+
           <Button type="submit" disabled={loading} className="w-full mt-2 h-9">
             {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-            {loading ? 'Creating Account...' : 'Send Invitation'}
+            {loading ? 'Creating Record...' : 'Pre-Provision User'}
           </Button>
         </form>
       </DialogContent>

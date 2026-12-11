@@ -197,3 +197,6 @@ Not originally planned, but necessary to fix production bugs discovered after de
 29. **Unit 24: 2FA for National HQ + SYSTEM_ADMIN**
 30. **Unit 25: Dynamic Fund Architecture** (Migrate `PaymentType` enum → `Fund` table)
 31. **Unit 26: Pastorate Layer Activation** (Pending Ministry decision)
+32. **Unit 27: Google Workspace Identity, Matrix Roles & Enterprise Communications**
+    - **Phase A (Identity & Matrix Roles):** Google OAuth restricted to `@maranatha.org`. Introduce `PASTORATE_PASTOR` role. Update `User` schema to support `pastorate_id` and matrix assignments. Implement the "Context Switcher" UI for dual-role users. Pre-provisioning onboarding workflow for Ops Admin.
+    - **Phase B (Communications):** Google Calendar API for nationwide scheduling. Transactional ESP integration for secure statement delivery. Google Groups for newsletters. New `NATIONAL_SECRETARY` role for communications governance.

@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react'
 import { 
   Shield, MapPin, Church, Calendar, MoreHorizontal,
-  UserX, UserCheck, RefreshCw, KeyRound
+  UserX, UserCheck, RefreshCw, KeyRound, Network
 } from 'lucide-react'
 import { 
   SystemUser, 
@@ -58,13 +58,17 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { toast } from 'sonner'
-import { InviteUserDialog } from './invite-user-dialog'
+import { PreProvisionUserDialog } from './pre-provision-user-dialog'
 
 const ASSIGNABLE_ROLES = [
-  { value: 'NATIONAL_TREASURER', label: 'National Treasurer' },
   { value: 'NATIONAL_OVERSEER', label: 'National Overseer' },
+  { value: 'NATIONAL_TREASURER', label: 'National Treasurer' },
+  { value: 'NATIONAL_SECRETARY', label: 'National Secretary' },
+  { value: 'FINANCE_ADMIN', label: 'Finance Admin' },
+  { value: 'OPERATIONS_ADMIN', label: 'Operations Admin' },
   { value: 'REGIONAL_CHAIRMAN', label: 'Regional Chairman' },
   { value: 'REGIONAL_TREASURER', label: 'Regional Treasurer' },
+  { value: 'PASTORATE_PASTOR', label: 'Pastorate Pastor' },
   { value: 'LOCAL_PASTOR', label: 'Local Pastor' },
   { value: 'CHURCH_TREASURER', label: 'Church Treasurer' },
 ]
@@ -73,11 +77,13 @@ export function UsersTable({
   users, 
   regions, 
   churches,
+  pastorates = [],
   viewerRole
 }: { 
   users: SystemUser[]
   regions: { id: string, name: string }[]
   churches: { id: string, church_name: string, church_code: string }[]
+  pastorates?: { id: string, name: string }[]
   viewerRole?: string | null
 }) {
   const [search, setSearch] = useState('')
@@ -96,7 +102,8 @@ export function UsersTable({
     return (
       u.email.toLowerCase().includes(s) ||
       u.role.toLowerCase().includes(s) ||
-      (u.regionName || '').toLowerCase().includes(s)
+      (u.regionName || '').toLowerCase().includes(s) ||
+      (u.pastorateName || '').toLowerCase().includes(s)
     )
   })
 
@@ -170,7 +177,7 @@ export function UsersTable({
         onSearchChange={setSearch}
         searchPlaceholder="Search users..."
         actions={
-          <InviteUserDialog regions={regions} churches={churches} />
+          <PreProvisionUserDialog regions={regions} churches={churches} pastorates={pastorates} />
         }
       />
 
@@ -207,6 +214,10 @@ export function UsersTable({
                   {user.regionName ? (
                     <div className="flex items-center gap-1.5 text-paragraph-small text-muted-foreground">
                       <MapPin className="h-3.5 w-3.5" /> {user.regionName}
+                    </div>
+                  ) : user.pastorateName ? (
+                    <div className="flex items-center gap-1.5 text-paragraph-small text-muted-foreground">
+                      <Network className="h-3.5 w-3.5" /> {user.pastorateName}
                     </div>
                   ) : user.churchName ? (
                     <div className="flex items-center gap-1.5 text-paragraph-small text-muted-foreground">

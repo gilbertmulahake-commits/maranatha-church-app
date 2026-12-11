@@ -14,6 +14,7 @@ export type SystemUser = {
   email: string
   role: Role
   regionName: string | null
+  pastorateName: string | null
   churchName: string | null
   isActive: boolean
   requiresPasswordReset: boolean
@@ -53,6 +54,7 @@ export async function getSystemUsers(): Promise<SystemUser[]> {
     const users = await prisma.user.findMany({
       include: {
         region: { select: { name: true } },
+        pastorate: { select: { name: true } },
         church: { select: { church_name: true } }
       },
       orderBy: { created_at: 'desc' }
@@ -71,6 +73,7 @@ export async function getSystemUsers(): Promise<SystemUser[]> {
       email: u.email,
       role: u.role,
       regionName: u.region?.name || null,
+      pastorateName: u.pastorate?.name || null,
       churchName: u.church?.church_name || null,
       isActive: u.is_active ?? true,
       requiresPasswordReset: u.requires_password_reset ?? false,
@@ -257,7 +260,7 @@ export async function uploadProfilePhoto(formData: FormData) {
   }
 }
 
-export async function inviteUser(formData: FormData) {
+export async function preProvisionUser(formData: FormData) {
   try {
     await verifyOperationsAdmin()
 
@@ -265,45 +268,42 @@ export async function inviteUser(formData: FormData) {
     const role = formData.get('role') as Role
     const regionId = (formData.get('region_id') as string) || undefined
     const churchId = (formData.get('church_id') as string) || undefined
+    const pastorateId = (formData.get('pastorate_id') as string) || undefined
 
+    if (!email) return { error: 'Email is required.' }
     if (role === 'SYSTEM_ADMIN') {
-      return { error: 'Cannot invite SYSTEM_ADMIN accounts via UI.' }
+      return { error: 'Cannot provision SYSTEM_ADMIN accounts via UI.' }
     }
 
-    const supabase = await createClient()
-    
-    const { data: authData, error: authError } = await supabase.auth.admin.inviteUserByEmail(email, {
-      redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL}/login/update-password`,
-    })
-
-    if (authError || !authData.user) {
-      return { error: authError?.message || 'Failed to send invite' }
+    const existing = await prisma.user.findUnique({ where: { email } })
+    if (existing) {
+      return { error: 'A user with this email already exists.' }
     }
 
     const newUser = await prisma.user.create({
       data: {
-        id: authData.user.id,
         email: email,
         role: role,
         region_id: regionId || null,
         church_id: churchId || null,
+        pastorate_id: pastorateId || null,
         is_active: true,
-        requires_password_reset: true,
+        requires_password_reset: false, // No longer needed for Google Auth
       }
     })
 
     await logAudit({
-      action: 'USER_INVITED',
+      action: 'USER_PRE_PROVISIONED',
       entity: 'User',
       entityId: newUser.id,
       beforeData: null,
-      afterData: { email, role, regionId, churchId },
+      afterData: { email, role, regionId, churchId, pastorateId },
     })
 
     revalidatePath('/dashboard/users')
     return { success: true }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to invite user'
+    const message = error instanceof Error ? error.message : 'Failed to provision user'
     return { error: message }
   }
 }
