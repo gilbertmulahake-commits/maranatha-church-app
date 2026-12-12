@@ -1,6 +1,6 @@
 import { inngest } from './client'
 import { prisma } from '@/lib/prisma'
-import { postmark, POSTMARK_FROM_EMAIL } from '@/lib/email/postmark'
+import { getPostmarkClient, POSTMARK_FROM_EMAIL } from '@/lib/email/postmark'
 import { renderEmail } from '@/lib/email/render'
 import { ReceiptEmail } from '@/lib/email/templates/receipt'
 import { StatementEmail } from '@/lib/email/templates/statement'
@@ -40,7 +40,7 @@ async function processOne(outboxId: string) {
         throw new Error(`Unknown email payload kind: ${(payload as { kind?: string }).kind}`)
       }
 
-      await postmark.sendEmail({
+      await getPostmarkClient().sendEmail({
         From: POSTMARK_FROM_EMAIL,
         To: payload.to,
         Subject: subject,
