@@ -544,4 +544,11 @@ Update this table whenever a measurement changes — it is the living record of 
   - **Operational hazard — Windows CMD `git grep` truncation:** Inline `git grep` output can silently truncate on paste. Standing rule: always redirect to a file (`git grep ... > out.txt`) and `type` it before interpreting. Precedent: 19c.1 Step 1 missed three call sites inline, displayed all four when redirected.
   - **Papercut flagged:** Webhook `BillRefNumber` lookup is case-sensitive; `normalizeKcbPayload` uppercases. Candidate for future cleanup.
   - **Next:** Author `context/specs/19c2-stk-push-adapters.md` when KCB/Equity sandbox credentials and Jenga IPN docs are in hand.
+
+  - **Unit 27 Phase A (Google Workspace Identity & Matrix Roles) — COMPLETE:** Transitioned auth to Google OAuth restricted via `AUTH_ALLOWED_DOMAIN`. Implemented secure "Pre-Provisioning" UI (replaced invites). Added `PASTORATE_PASTOR` role, `pastorate_id`, and `google_workspace_id` to the `User` schema. Implemented the Topbar "Context Switcher" for dual-role users (e.g., National Treasurer + Local Pastor). 
+  - **Critical Fix (OAuth Redirect Loop):** In `app/auth/callback/route.ts`, the Supabase client must be initialized with a custom cookie adapter that attaches cookies directly to the `NextResponse` being returned, otherwise `exchangeCodeForSession` sets cookies that are immediately discarded.
+  - **Fix (ESLint):** Removed synchronous `setState` in `useEffect` on the login page by deriving the URL error during render.
+  - **Deferred to Production Refinement:** Google Cloud Consent Screen branding and custom Supabase Auth Domains will be configured when the official Google Workspace is purchased.
+  
+  - **Unit 27B.1 (Transactional Email & Outbox) — COMPLETE:** Implemented Inngest + Postmark outbox pipeline. Payments now write to `NotificationOutbox` inside the transaction and fire Inngest events. Added HTML email templates (Receipt and Statement) rendered via `react-dom/server`. Added `queueReceiptNotifications` for parallel SMS + Email queuing. Postmark verified in live mode. Africa's Talking verified in sandbox mode (SMS delivered successfully).
   

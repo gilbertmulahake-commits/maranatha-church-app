@@ -46,3 +46,7 @@ next-env.d.ts
 # Diagnostic scratch files (grep/gate verification outputs, per 19c.1 hazard note)
 step*.txt
 *-grep.txt
+
+# Diagnostic scratch files
+*.txt
+!requirements.txt
