@@ -552,3 +552,10 @@ Update this table whenever a measurement changes — it is the living record of 
   
   - **Unit 27B.1 (Transactional Email & Outbox) — COMPLETE:** Implemented Inngest + Postmark outbox pipeline. Payments now write to `NotificationOutbox` inside the transaction and fire Inngest events. Added HTML email templates (Receipt and Statement) rendered via `react-dom/server`. Added `queueReceiptNotifications` for parallel SMS + Email queuing. Postmark verified in live mode. Africa's Talking verified in sandbox mode (SMS delivered successfully).
   
+  - **Unit 27B.1 Deployment & Infrastructure Setup — COMPLETE:**
+  - **Domain:** Secured `maranathafaithassemblies-ke.org`.
+  - **Postmark:** Account created (in manual review until Monday). DKIM and Return-Path DNS records verified in Squarespace. 
+  - **Vercel Variables:** Added `POSTMARK_SERVER_TOKEN`, `POSTMARK_FROM_EMAIL` (currently using personal email `gilbertkangie@...` temporarily), `AUTH_ALLOWED_DOMAIN`, and `DEV_BYPASS_DOMAIN=false`.
+  - **Inngest Cloud:** Connected to Vercel via 1-click integration. `INNGEST_EVENT_KEY` and `INNGEST_SIGNING_KEY` auto-injected into Vercel.
+  - **Next Step (Go-Live Refinement):** When Postmark approves the account, change `POSTMARK_FROM_EMAIL` in Vercel to a generic system address (e.g., `receipts@maranathafaithassemblies-ke.org`) and verify it in Postmark.
+  
