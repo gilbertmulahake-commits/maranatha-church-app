@@ -1,4 +1,3 @@
-import { sendSms } from '@/lib/actions/sms-actions'
 import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
@@ -8,6 +7,7 @@ import { logAudit } from '@/lib/actions/audit-actions'
 import { suggestMatches } from '@/lib/utils/matching'
 import { writePaymentTx } from '@/lib/payments/ledger-writer'
 import { PRISMA_TRANSACTION_TIMEOUT } from '@/lib/constants'
+import { queueReceiptNotifications } from '@/lib/actions/notification-actions'
 
 const kcbWebhookSchema = z.object({
   TransID: z.string(),
@@ -35,9 +35,6 @@ export async function POST(request: Request) {
     const { TransID, TransAmount, BillRefNumber, MSISDN, TransTime, payment_type, billing_year } =
       validatedData.data
 
-    // 1. Find the church + load existing allocations.
-    //    Fix 6: soft-deleted churches must not receive new payments —
-    //    matches createManualEntry behaviour.
     const church = await prisma.church.findFirst({
       where: {
         church_code: BillRefNumber,
@@ -50,11 +47,7 @@ export async function POST(request: Request) {
       },
     })
 
-    // 2. UNMATCHED BRANCH — cross-table rescue then capture for human review
     if (!church) {
-      // Fix 1: cross-table rescue. If a Payment already exists for this TransID,
-      // this arrival is a duplicate of a previously-resolved payment (or a
-      // church that was soft-deleted after the first arrival). Return 200.
       const existingPayment = await prisma.payment.findUnique({
         where: { transaction_id: TransID },
         select: { id: true },
@@ -121,10 +114,8 @@ export async function POST(request: Request) {
       )
     }
 
-    // 3. Parse transaction date ONCE
     const transDate = new Date(TransTime)
 
-    // 4. Flatten existing allocations
     const existingAllocations = church.payments.flatMap((p) =>
       p.allocations.map((a) => ({
         allocation_type: a.allocation_type,
@@ -134,7 +125,6 @@ export async function POST(request: Request) {
       }))
     )
 
-    // 5. Compute allocations
     let allocations: ReturnType<typeof calculateAllocations>
 
     if (payment_type === 'Auto') {
@@ -159,10 +149,9 @@ export async function POST(request: Request) {
 
     const storedPaymentType = payment_type === 'Auto' ? 'Annual' : payment_type
 
-    // 6. Create Payment + Allocations via the ledger writer (inside one transaction)
     const result = await prisma.$transaction(
       async (tx) => {
-        return writePaymentTx(
+        const writeResult = await writePaymentTx(
           tx,
           {
             church_id: church.id,
@@ -181,8 +170,24 @@ export async function POST(request: Request) {
             amount: a.amount,
           }))
         )
+
+        // On successful write, queue SMS + EMAIL notifications inside the
+        // same transaction so they are guaranteed to be persisted.
+        if (writeResult.status === 'created') {
+          await queueReceiptNotifications(tx, {
+            church_id: church.id,
+            church_name: church.church_name,
+            church_code: church.church_code,
+            amount: TransAmount,
+            transaction_id: TransID,
+            payment_date: transDate,
+            sms_to: MSISDN,
+          })
+        }
+
+        return writeResult
       },
-      { timeout: PRISMA_TRANSACTION_TIMEOUT }
+      { timeout: PRISMA_TRANSACTION_TIMEOUT, maxWait: 10000 }
     )
 
     if (result.status === 'duplicate') {
@@ -194,7 +199,6 @@ export async function POST(request: Request) {
 
     const newPayment = result.payment
 
-    // 7. Audit Log (after transaction, never inside)
     await logAudit({
       action: 'PAYMENT_RECEIVED',
       entity: 'Payment',
@@ -215,11 +219,6 @@ export async function POST(request: Request) {
       },
     })
 
-    // 8. Automated SMS receipt
-    const smsMessage = `Payment of KES ${TransAmount.toLocaleString()} for ${church.church_name} (${BillRefNumber}) received. Ref: ${TransID}. Thank you. - Maranatha`
-    await sendSms(MSISDN, smsMessage, 'Receipt')
-
-    // 9. Return success
     return NextResponse.json(
       {
         message: 'Payment successfully reconciled',

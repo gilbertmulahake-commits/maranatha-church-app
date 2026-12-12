@@ -3,18 +3,18 @@
 import { prisma } from '@/lib/prisma'
 import { revalidatePath } from 'next/cache'
 import { logAudit } from '@/lib/actions/audit-actions'
-import { sendSms } from '@/lib/actions/sms-actions'
 import { recordResolution } from '@/lib/utils/matching'
 import { verifyReconciliationAccess } from '@/lib/auth/guards'
 import { getExpectedUpToDate } from '@/lib/utils/financial'
 import { computeExpectedPeriods, calculateAllocations } from '@/lib/utils/allocation'
 import { writePaymentTx } from '@/lib/payments/ledger-writer'
-import { 
-  FOUR_EYES_THRESHOLD, 
-  PRISMA_TRANSACTION_TIMEOUT, 
+import { queueReceiptNotifications } from '@/lib/actions/notification-actions'
+import {
+  FOUR_EYES_THRESHOLD,
+  PRISMA_TRANSACTION_TIMEOUT,
   ARREARS_CRITICAL_DAYS,
   SLA_YELLOW_DAYS,
-  SLA_RED_DAYS
+  SLA_RED_DAYS,
 } from '@/lib/constants'
 
 export type UnmatchedQueueRow = {
@@ -59,7 +59,7 @@ export async function getUnmatchedQueue(): Promise<UnmatchedQueueRow[]> {
       const ageDays = Math.floor(
         (now.getTime() - item.created_at.getTime()) / (1000 * 60 * 60 * 24)
       )
-      
+
       let slaStatus: 'green' | 'yellow' | 'red' = 'green'
       if (ageDays >= SLA_RED_DAYS) slaStatus = 'red'
       else if (ageDays >= SLA_YELLOW_DAYS) slaStatus = 'yellow'
@@ -97,9 +97,6 @@ async function compute90PlusArrears(churchId: string): Promise<number> {
       payments: { where: { status: 'Paid' }, include: { allocations: true } },
     },
   })
-  // Unit 20.6a: deleted churches are not arrears-relevant. Defensive return 0
-  // in case the caller-side guard is bypassed; resolveUnmatched also blocks
-  // resolution to a deleted church before this is reached.
   if (!church || church.deleted_at) return 0
 
   let paidBeforeCritical = 0
@@ -141,7 +138,7 @@ export async function resolveUnmatched(params: {
       where: { id: params.unmatchedId },
     })
     if (!unmatched) return { error: 'Unmatched payment not found' }
-    
+
     if (unmatched.status !== 'Pending' || unmatched.assigned_church_id !== null) {
       return { error: 'Already processed or pending approval' }
     }
@@ -150,7 +147,6 @@ export async function resolveUnmatched(params: {
       where: { id: params.churchId },
     })
     if (!church) return { error: 'Church not found' }
-    // Unit 20.6a: a deleted church cannot be a resolution target.
     if (church.deleted_at) {
       return { error: 'Cannot resolve to a deleted church.' }
     }
@@ -201,7 +197,6 @@ export async function resolveUnmatched(params: {
         },
       })
 
-      // Teach the Solutions Bank even though it requires approval
       await recordResolution({
         rawReference: unmatched.raw_bill_ref,
         resolvedChurchCode: church.church_code,
@@ -241,10 +236,19 @@ export async function resolveUnmatched(params: {
         )
 
         if (result.status === 'duplicate') {
-          // Roll back — an UnmatchedPayment update pointing at a non-existent
-          // payment would be worse than a clean error.
           throw new Error('DUPLICATE_PAYMENT_ON_RESOLVE')
         }
+
+        // Queue SMS + EMAIL inside the same transaction.
+        await queueReceiptNotifications(tx, {
+          church_id: church.id,
+          church_name: church.church_name,
+          church_code: church.church_code,
+          amount,
+          transaction_id: unmatched.bank_reference,
+          payment_date: unmatched.created_at,
+          sms_to: unmatched.payer_phone || null,
+        })
 
         await tx.unmatchedPayment.update({
           where: { id: params.unmatchedId },
@@ -259,7 +263,7 @@ export async function resolveUnmatched(params: {
 
         return result.payment
       },
-      { timeout: PRISMA_TRANSACTION_TIMEOUT }
+      { timeout: PRISMA_TRANSACTION_TIMEOUT, maxWait: 10000 }
     )
 
     await recordResolution({
@@ -281,11 +285,6 @@ export async function resolveUnmatched(params: {
         allocations: params.allocations,
       },
     })
-
-    if (unmatched.payer_phone) {
-      const smsMsg = `Payment of KES ${amount.toLocaleString()} for ${church.church_name} (${church.church_code}) received. Ref: ${unmatched.bank_reference}. Thank you. - Maranatha`
-      await sendSms(unmatched.payer_phone, smsMsg, 'Receipt')
-    }
 
     revalidatePath('/dashboard')
     revalidatePath('/dashboard/reconciliation')
@@ -371,17 +370,16 @@ export async function escalateUnmatched(unmatchedId: string) {
 
 export async function getUnresolvedCounts() {
   try {
-    // 🚨 FIX: Run sequentially to prevent Supabase connection pool drops
-    const unmatchedCount = await prisma.unmatchedPayment.count({ 
-      where: { status: 'Pending', assigned_church_id: null } 
+    const unmatchedCount = await prisma.unmatchedPayment.count({
+      where: { status: 'Pending', assigned_church_id: null },
     })
-    const pendingCount = await prisma.pendingPayment.count({ 
-      where: { status: 'Pending' } 
+    const pendingCount = await prisma.pendingPayment.count({
+      where: { status: 'Pending' },
     })
-    const writeOffCount = await prisma.writeOff.count({ 
-      where: { status: 'Pending' } 
+    const writeOffCount = await prisma.writeOff.count({
+      where: { status: 'Pending' },
     })
-    
+
     return {
       unmatched: unmatchedCount,
       pendingPayments: pendingCount,
@@ -401,15 +399,14 @@ export async function getReconciliationHubStats() {
     const yellowDaysAgo = new Date(now.getTime() - SLA_YELLOW_DAYS * 24 * 60 * 60 * 1000)
     const redDaysAgo = new Date(now.getTime() - SLA_RED_DAYS * 24 * 60 * 60 * 1000)
 
-    // 🚨 FIX: Run sequentially to prevent Supabase connection pool drops
-    const unmatchedTotal = await prisma.unmatchedPayment.count({ 
-      where: { status: 'Pending', assigned_church_id: null } 
+    const unmatchedTotal = await prisma.unmatchedPayment.count({
+      where: { status: 'Pending', assigned_church_id: null },
     })
-    const pendingPayments = await prisma.pendingPayment.count({ 
-      where: { status: 'Pending' } 
+    const pendingPayments = await prisma.pendingPayment.count({
+      where: { status: 'Pending' },
     })
-    const pendingWriteOffs = await prisma.writeOff.count({ 
-      where: { status: 'Pending' } 
+    const pendingWriteOffs = await prisma.writeOff.count({
+      where: { status: 'Pending' },
     })
     const green = await prisma.unmatchedPayment.count({
       where: { status: 'Pending', assigned_church_id: null, created_at: { gt: yellowDaysAgo } },
@@ -463,8 +460,6 @@ export async function getSuggestedAllocations(
       },
     })
     if (!church) return { error: 'Church not found' }
-    // Unit 20.6a: deleted churches cannot receive allocations. Checked before
-    // the defunct guard so the error message names the stronger state.
     if (church.deleted_at) return { error: 'Cannot compute allocations for a deleted church' }
     if (church.is_defunct) return { error: 'Cannot compute allocations for a defunct church' }
 

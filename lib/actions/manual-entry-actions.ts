@@ -4,7 +4,6 @@ import { prisma } from '@/lib/prisma'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { logAudit } from '@/lib/actions/audit-actions'
-import { sendSms } from '@/lib/actions/sms-actions'
 import {
   verifyReconciliationAccess,
   verifyTreasurerAuthority,
@@ -13,6 +12,7 @@ import type { AllocationInput } from '@/lib/actions/reconciliation-actions'
 import { computeExpectedPeriods, calculateAllocations } from '@/lib/utils/allocation'
 import { FOUR_EYES_THRESHOLD, PRISMA_TRANSACTION_TIMEOUT } from '@/lib/constants'
 import { writePaymentTx } from '@/lib/payments/ledger-writer'
+import { queueReceiptNotifications } from '@/lib/actions/notification-actions'
 
 const manualEntrySchema = z.object({
   church_id: z.string().min(1, 'Church is required'),
@@ -75,8 +75,6 @@ export async function createManualEntry(formData: FormData) {
       where: { id: data.church_id },
     })
     if (!church) return { error: 'Church not found' }
-    // Unit 20.6a: deleted churches cannot receive payments. Checked before
-    // the defunct guard because "deleted" is the stronger, later state.
     if (church.deleted_at) {
       return { error: 'Cannot create payments for a deleted church' }
     }
@@ -133,7 +131,7 @@ export async function createManualEntry(formData: FormData) {
     // ===== ROUTE B: Direct Creation =====
     const result = await prisma.$transaction(
       async (tx) => {
-        return writePaymentTx(
+        const writeResult = await writePaymentTx(
           tx,
           {
             church_id: data.church_id,
@@ -152,6 +150,20 @@ export async function createManualEntry(formData: FormData) {
             amount: a.amount,
           }))
         )
+
+        if (writeResult.status === 'created') {
+          await queueReceiptNotifications(tx, {
+            church_id: church.id,
+            church_name: church.church_name,
+            church_code: church.church_code,
+            amount: data.amount,
+            transaction_id: data.transaction_id,
+            payment_date: paymentDate,
+            sms_to: church.contact_phone || null,
+          })
+        }
+
+        return writeResult
       },
       { timeout: PRISMA_TRANSACTION_TIMEOUT }
     )
@@ -176,11 +188,6 @@ export async function createManualEntry(formData: FormData) {
       },
     })
 
-    if (church.contact_phone) {
-      const smsMsg = `Payment of KES ${data.amount.toLocaleString()} for ${church.church_name} (${church.church_code}) received. Ref: ${data.transaction_id}. Thank you. - Maranatha`
-      await sendSms(church.contact_phone, smsMsg, 'Receipt')
-    }
-
     revalidatePath('/dashboard')
     revalidatePath('/dashboard/reconciliation')
     revalidatePath('/dashboard/reconciliation/manual-entry')
@@ -196,13 +203,12 @@ export async function getPendingApprovals(): Promise<PendingApprovalRow[]> {
   try {
     await verifyTreasurerAuthority()
 
-    // 🚨 FIX: Run sequentially to prevent Supabase connection pool drops
     const payments = await prisma.pendingPayment.findMany({
       where: { status: 'Pending' },
       include: { church: { select: { church_code: true, church_name: true } } },
       orderBy: { proposed_at: 'asc' },
     })
-    
+
     const writeoffs = await prisma.writeOff.findMany({
       where: { status: 'Pending' },
       include: { church: { select: { church_code: true, church_name: true } } },
@@ -226,7 +232,6 @@ export async function getPendingApprovals(): Promise<PendingApprovalRow[]> {
         payment_method: p.payment_method,
         transaction_id: p.transaction_id,
         notes: p.notes,
-        // 🚨 FIX: Force plain JSON object to prevent hydration crash
         allocations: JSON.parse(JSON.stringify(p.allocations_json)),
       },
     }))
@@ -266,7 +271,6 @@ export async function approvePendingPayment(pendingId: string) {
     if (!pending) return { error: 'Pending payment not found' }
     if (pending.status !== 'Pending') return { error: 'Already processed' }
 
-    // 🚨 FIXED: Separation of Duties (Four-Eyes Rule)
     if (pending.proposed_by === actorId) {
       return { error: 'You cannot approve a payment you proposed yourself. A different Treasurer must approve this.' }
     }
@@ -278,7 +282,6 @@ export async function approvePendingPayment(pendingId: string) {
 
     const newPayment = await prisma.$transaction(
       async (tx) => {
-        // 🚨 FIX: Claim the pending payment atomically to prevent double-clicks
         const claimed = await tx.pendingPayment.updateMany({
           where: { id: pendingId, status: 'Pending' },
           data: {
@@ -292,7 +295,6 @@ export async function approvePendingPayment(pendingId: string) {
           throw new Error('This payment has already been approved by another user.')
         }
 
-        // 🚨 FIX (Bug 1 & 2): Check if this originated from an unmatched resolution
         const linkedUnmatched = await tx.unmatchedPayment.findFirst({
           where: {
             bank_reference: pending.transaction_id,
@@ -303,7 +305,7 @@ export async function approvePendingPayment(pendingId: string) {
 
         const paymentSource = linkedUnmatched ? 'Resolved' : 'Manual'
 
-        const result = await writePaymentTx(
+        const writeResult = await writePaymentTx(
           tx,
           {
             church_id: pending.church_id,
@@ -323,31 +325,39 @@ export async function approvePendingPayment(pendingId: string) {
           }))
         )
 
-        if (result.status === 'duplicate') {
-          // Roll back the PendingPayment claim — the Payment write failed
-          // with a duplicate key. The outer catch translates the error.
+        if (writeResult.status === 'duplicate') {
           throw new Error('DUPLICATE_PAYMENT_ON_APPROVE')
         }
 
-        await tx.pendingPayment.update({
-          where: { id: pendingId },
-          data: { resulting_payment_id: result.payment.id },
+        // Queue SMS + EMAIL inside the same transaction.
+        await queueReceiptNotifications(tx, {
+          church_id: pending.church_id,
+          church_name: pending.church.church_name,
+          church_code: pending.church.church_code,
+          amount: Number(pending.amount),
+          transaction_id: pending.transaction_id,
+          payment_date: pending.payment_date,
+          sms_to: pending.church.contact_phone || null,
         })
 
-        // 🚨 FIX (Bug 1): Mark the unmatched record as resolved
+        await tx.pendingPayment.update({
+          where: { id: pendingId },
+          data: { resulting_payment_id: writeResult.payment.id },
+        })
+
         if (linkedUnmatched) {
           await tx.unmatchedPayment.update({
             where: { id: linkedUnmatched.id },
             data: {
               status: 'Resolved',
-              assigned_payment_id: result.payment.id,
+              assigned_payment_id: writeResult.payment.id,
             },
           })
         }
 
-        return result.payment
+        return writeResult.payment
       },
-      { timeout: PRISMA_TRANSACTION_TIMEOUT }
+      { timeout: PRISMA_TRANSACTION_TIMEOUT, maxWait: 10000 }
     )
 
     await logAudit({
@@ -362,11 +372,6 @@ export async function approvePendingPayment(pendingId: string) {
         approved_by_email: actorEmail,
       },
     })
-
-    if (pending.church.contact_phone) {
-      const smsMsg = `Payment of KES ${Number(pending.amount).toLocaleString()} for ${pending.church.church_name} (${pending.church.church_code}) received. Ref: ${pending.transaction_id}. Thank you. - Maranatha`
-      await sendSms(pending.church.contact_phone, smsMsg, 'Receipt')
-    }
 
     revalidatePath('/dashboard')
     revalidatePath('/dashboard/reconciliation')
@@ -394,12 +399,10 @@ export async function rejectPendingPayment(pendingId: string, reason: string) {
     if (!pending) return { error: 'Not found' }
     if (pending.status !== 'Pending') return { error: 'Already processed' }
 
-    // 🚨 FIXED: Separation of Duties (Four-Eyes Rule)
     if (pending.proposed_by === actorId) {
       return { error: 'You cannot reject a payment you proposed yourself. A different Treasurer must review it.' }
     }
 
-    // 🚨 FIX: Wrap in transaction so we don't orphan the UnmatchedPayment
     await prisma.$transaction(async (tx) => {
       const claimed = await tx.pendingPayment.updateMany({
         where: { id: pendingId, status: 'Pending' },
@@ -415,7 +418,6 @@ export async function rejectPendingPayment(pendingId: string, reason: string) {
         throw new Error('This payment has already been processed.')
       }
 
-      // 🚨 FIX (Bug 1): Reset the linked UnmatchedPayment back to the queue
       const linkedUnmatched = await tx.unmatchedPayment.findFirst({
         where: {
           bank_reference: pending.transaction_id,
@@ -468,13 +470,9 @@ export async function getManualEntryAllocations(
       },
     })
     if (!church) return { error: 'Church not found' }
-    // Unit 20.6a: mirror getSuggestedAllocations — reject deleted and defunct
-    // before computing a preview. Deleted is checked first (stronger state).
     if (church.deleted_at) {
       return { error: 'Cannot compute allocations for a deleted church' }
     }
-    // Pre-existing inconsistency fixed in-session (Never Defer Bugs): the
-    // defunct guard was present in getSuggestedAllocations but missing here.
     if (church.is_defunct) {
       return { error: 'Cannot compute allocations for a defunct church' }
     }

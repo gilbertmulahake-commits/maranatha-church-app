@@ -313,6 +313,22 @@ model ChurchDeletionRequest {
   @@index([status, proposed_at])
 }
 
+model NotificationOutbox {
+  id            String   @id @default(uuid())
+  type          String   // "SMS" | "EMAIL" | "STATEMENT"
+  recipient_id  String   // User ID
+  event_id      String?  // Payment ID or Statement Period (e.g., "2026-12")
+  payload_json  Json     // { to, subject, templateName, templateData, pdfBase64? }
+  status        String   @default("Pending") // "Pending" | "Sent" | "Failed"
+  retry_count   Int      @default(0)
+  error_message String?
+  created_at    DateTime @default(now())
+  sent_at       DateTime?
+
+  @@unique([type, recipient_id, event_id])
+  @@index([status, created_at])
+}
+
 // --- ENUMS ---
 
 enum PaymentType {

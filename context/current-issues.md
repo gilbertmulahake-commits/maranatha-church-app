@@ -22,3 +22,17 @@
 - **Actual:** The page loads normally, but the Guided Tour does not render at all. (Originally reported as "opens and soon closes before the tour begins"; current isolated repro shows it fails to render the first step entirely). 
 - **Logs:** The browser Console is clean. No React errors, no Base UI runtime errors, only the standard React DevTools warning and `[HMR] connected`.
 - **Notes:** The component mounts in `app/dashboard/layout.tsx` and should run globally. The failure occurs regardless of the page's `<Tabs>` structure. Suspect a mount/unmount race in `guided-tour.tsx` or a silent failure in the target resolution logic.
+
+## Known NPM Audit Limitations — Accepted (Updated 2026-12-12)
+
+The following 13 vulnerabilities remain in the dependency tree after `npm audit fix` and the removal of `@react-email/components`. **All are accepted, documented limitations with real reasons** — none are runtime user-facing risks we can eliminate without breaking the stack. Per `ai-workflow-rules.md` § "Never Defer Bugs or Fixes" — this is a documented limitation, not a deferred bug.
+
+| Package | Severity | Source | Reason Not Fixed | Hardening Trigger |
+|---|---|---|---|---|
+| `effect` | High | Prisma v7 internals (`@prisma/config`) | Upstream dependency of Prisma. Prisma must patch it. | When Prisma releases a version that updates `effect`. |
+| `glob` / `minimatch` | Moderate | `rimraf` inside `gaxios` (Google APIs) | Deeply nested build-time dep. Forcing resolution breaks Google Auth. | When Google's `gaxios` updates `rimraf`. |
+| `tar` | High | Build tools | Nested at build-time, not runtime. User input never passes through it. | When the build tooling updates. |
+| `xlsx` (SheetJS) | High | Export engine (Unit 14.6) | No patched version exists; SheetJS requires paid enterprise license for the fix. | When the export engine is migrated to a different library (e.g., `exceljs`). |
+| `zod` in `inngest` | High | Inngest's internal Zod (v3) | Inngest events come only from our own trusted server, not user input. `--force` fix downgrades Inngest to v0.3 (breaking). | When Inngest upgrades to Zod v4. |
+
+**Monitoring:** These are reviewed quarterly. Vercel runs `npm audit` in CI and will notify if any new critical is introduced.

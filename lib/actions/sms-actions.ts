@@ -13,12 +13,6 @@ const KENYA_COUNTRY_CODE = '254'
 
 // ============================================================================
 // PHONE NORMALIZATION
-// Converts local Kenyan formats to E.164 (required by Africa's Talking).
-// Examples:
-//   0723456789     -> +254723456789
-//   723456789      -> +254723456789
-//   254723456789   -> +254723456789
-//   +254723456789  -> +254723456789 (idempotent)
 // ============================================================================
 
 function normalizeKenyanPhone(phone: string): string {
@@ -34,7 +28,6 @@ function normalizeKenyanPhone(phone: string): string {
 
 // ============================================================================
 // AFRICA'S TALKING RESPONSE TYPE
-// Only the fields we actually consume.
 // ============================================================================
 
 interface AfricaTalkingResponse {
@@ -52,9 +45,8 @@ interface AfricaTalkingResponse {
 
 // ============================================================================
 // CORE SMS FUNCTION
-// Production: calls the real Africa's Talking API.
-// Development: logs to console (mock), writes to SmsLog for audit.
-// Both paths write to SmsLog — production also records 'Failed' status.
+// Production/Sandbox: calls the real Africa's Talking API.
+// Development (Local): logs to console (mock), writes to SmsLog for audit.
 // ============================================================================
 
 export async function sendSms(
@@ -64,14 +56,17 @@ export async function sendSms(
 ) {
   const normalizedPhone = normalizeKenyanPhone(phone)
 
-  // --- PRODUCTION: real Africa's Talking API ---
-  if (process.env.NODE_ENV === 'production') {
+  // Check if we should use the real API (Production OR Sandbox)
+  const isProduction = process.env.NODE_ENV === 'production'
+  const isSandbox = process.env.AFRICASTALKING_USERNAME === 'sandbox'
+
+  if (isProduction || isSandbox) {
     const apiKey = process.env.AFRICASTALKING_API_KEY
     const username = process.env.AFRICASTALKING_USERNAME
     const atEndpoint = process.env.AFRICASTALKING_API_URL || DEFAULT_AT_ENDPOINT
 
     if (!apiKey || !username) {
-      console.error('Africa\'s Talking credentials missing in production environment')
+      console.error('Africa\'s Talking credentials missing')
       return { error: 'SMS configuration missing' }
     }
 
@@ -109,9 +104,6 @@ export async function sendSms(
         return { error: `SMS rejected: ${recipient?.status ?? 'unknown'}` }
       }
 
-      // CRITICAL: If the SMS was sent successfully, we MUST return success
-      // to the UI even if the SmsLog DB write fails. Otherwise the user
-      // will retry and send a duplicate SMS.
       const logId = await safeLogSms(phone, message, type, 'Sent')
       return { success: true, id: logId }
     } catch (error) {
@@ -138,8 +130,6 @@ export async function sendSms(
 
 // ============================================================================
 // SAFE SMS LOG WRITER
-// Writes to SmsLog but never throws. If it fails, we log the error
-// server-side and return undefined so the caller can still succeed.
 // ============================================================================
 
 async function safeLogSms(
@@ -161,8 +151,6 @@ async function safeLogSms(
 
 // ============================================================================
 // SENDER IDENTITY HELPER
-// Distinguishes whether the reminder is coming from the National Office
-// or a Regional Office to maintain the chain of command.
 // ============================================================================
 type SenderRole = 'NATIONAL' | 'REGIONAL'
 
@@ -173,7 +161,7 @@ function getSenderLabel(role: SenderRole): string {
 }
 
 // ============================================================================
-// SINGLE REMINDER FUNCTION (For a specific Pastor/Church)
+// SINGLE REMINDER FUNCTION
 // ============================================================================
 export async function sendReminder(
   churchId: string,
@@ -210,7 +198,7 @@ export async function sendReminder(
 }
 
 // ============================================================================
-// CHAIRMAN REMINDER FUNCTION (For Regional Chairmen)
+// CHAIRMAN REMINDER FUNCTION
 // ============================================================================
 export async function sendChairmanReminder(
   regionName: string,
@@ -235,7 +223,7 @@ export async function sendChairmanReminder(
 }
 
 // ============================================================================
-// BULK REMINDER FUNCTION (For multiple Pastors or Chairmen)
+// BULK REMINDER FUNCTION
 // ============================================================================
 export async function sendBulkReminders(
   recipients: {
