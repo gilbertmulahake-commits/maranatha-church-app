@@ -1,10 +1,19 @@
 import { Suspense } from 'react'
 import { connection } from 'next/server'
+import { redirect } from 'next/navigation'
 import { MockKcbForm } from '@/components/mock-kcb-form'
 import { Skeleton } from '@/components/ui/skeleton'
+import { getCurrentDbUser } from '@/lib/auth/current-user'
+import { isFinanceAdmin, isNationalTreasurer } from '@/lib/auth/roles'
 
 async function MockKcbContent() {
   await connection()
+
+  const dbUser = await getCurrentDbUser()
+  if (!dbUser) redirect('/login')
+  if (!(isFinanceAdmin(dbUser.role) || isNationalTreasurer(dbUser.role))) {
+    redirect('/dashboard')
+  }
   
   return (
     <div className="space-y-xl">

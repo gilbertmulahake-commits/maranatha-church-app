@@ -7,7 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { KpiGrid } from '@/components/ui/kpi-grid'
 import { DashboardView } from '@/components/dashboard/dashboard-view'
 import { getCurrentDbUser } from '@/lib/auth/current-user'
-import { isRegionalLevel, isLocalLevel } from '@/lib/auth/roles'
+import { isRegionalLevel, isLocalLevel, isFinanceAdmin, isNationalTreasurer } from '@/lib/auth/roles'
 
 async function DashboardContent() {
   await connection()
@@ -21,12 +21,14 @@ async function DashboardContent() {
     redirect('/dashboard/local')
   }
 
+  const canSimulate = isFinanceAdmin(dbUser?.role) || isNationalTreasurer(dbUser?.role)
+
   const [stats, scores] = await Promise.all([
     getDashboardStats(),
     getRegionalScores(),
   ])
 
-  return <DashboardView stats={stats} scores={scores} />
+  return <DashboardView stats={stats} scores={scores} canSimulate={canSimulate} />
 }
 
 export default function DashboardPage() {

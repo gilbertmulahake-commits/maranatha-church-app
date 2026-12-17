@@ -74,3 +74,21 @@ The following 13 vulnerabilities remain in the dependency tree after `npm audit 
 - **Finding I** (`lib/auth/guards.ts`) — 6 string-equality role checks in the 4 core guards converted to predicates in the same edit; the `FINANCE_ROLES` / `CHURCH_SCOPED_ROLES` typed `Role[]` arrays were kept as-is (constant arrays, not inline string checks).
 
 **Gate:** `tsc --noEmit` clean, `lint` 0/0, `build` 34/34 (unchanged — no new routes). Zero protected files touched (`components/ui/*`, `lib/utils.ts` twMerge block, `prisma/migrations/*`).
+
+## Issue 4 — `/api/webhooks/kcb` lacks signature/auth verification (known limitation, pre-Unit 21)
+
+- **Status:** OPEN — known limitation with hardening trigger
+- **Found:** 2026-12-17 (QA of Issue 3 sweep + Batch G)
+- **Governing invariant:** `architecture.md` § 5 Invariant 1 — "Every incoming payment webhook from KCB must be verified using a secure secret/signature before processing."
+- **Actual:** `app/api/webhooks/kcb/route.ts` accepts any Zod-shaped POST body with no signature verification and no auth check. Any party can POST a valid-shaped body (TransID, TransAmount, BillRefNumber, MSISDN, TransTime — all string/number primitives) and create a Payment + trigger `queueReceiptNotifications`. On Vercel production (live), this endpoint is reachable by anyone with the URL.
+- **Why deferred (documented limitation with a real reason, per `ai-workflow-rules.md` § "Never Defer Bugs or Fixes" carve-out):** Per client decision 2026-12-17 (option K-iii), the current endpoint is explicitly a **mock KCB simulator** called by an authenticated admin UI. Real KCB signature verification is a **Unit 21** (KCB Sandbox Integration) deliverable — adding it now means implementing the adapter contract before the real bank payload schema is known. The fix is scheduled, not deferred indefinitely.
+- **Hardening trigger (whichever fires first):**
+  - **(a)** Unit 21 (KCB Sandbox Integration) implementation begins → signature + IP allow-list implemented as part of the unit
+  - **(b)** Any external security audit or penetration test on the API surface
+  - **(c)** Before the same endpoint is wired to the real KCB adapter (`BANK_ADAPTER_MODE=live`)
+- **Interim mitigations in place as of 2026-12-17 (Batch G):**
+  - `/dashboard/mock-kcb` **page** guarded by `isFinanceAdmin || isNationalTreasurer`
+  - "Simulate Payment" **button** on the National dashboard gated by the same predicate
+  - **The endpoint itself is unchanged** — an unauthenticated POST from outside the app still succeeds
+- **Do not** add a session-auth gate on `/api/webhooks/kcb` as an interim — the client form has no session and the real bank will not either. Signature verification is the right fix and belongs in Unit 21.
+- **Governing docs:** `architecture.md` § 5 Invariant 1; `progress-tracker.md` → Unit 21 (KCB Sandbox).

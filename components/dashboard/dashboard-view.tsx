@@ -18,6 +18,7 @@ type RangeKey = 'week' | 'month' | 'year' | 'all'
 interface DashboardViewProps {
   stats: Awaited<ReturnType<typeof import('@/lib/actions/dashboard-actions').getDashboardStats>>
   scores: Awaited<ReturnType<typeof import('@/lib/actions/scoring-actions').getRegionalScores>>
+  canSimulate: boolean
 }
 
 const RANGES: { value: RangeKey; label: string }[] = [
@@ -31,7 +32,7 @@ function isRangeKey(val: string | null): val is RangeKey {
   return val === 'week' || val === 'month' || val === 'year' || val === 'all'
 }
 
-export function DashboardView({ stats, scores }: DashboardViewProps) {
+export function DashboardView({ stats, scores, canSimulate }: DashboardViewProps) {
   const [range, setRange] = useState<RangeKey>('year')
 
   return (
@@ -80,12 +81,14 @@ export function DashboardView({ stats, scores }: DashboardViewProps) {
             </SelectContent>
           </Select>
 
-          <Link href="/dashboard/mock-kcb" className="w-full @[450px]/dashboard:w-auto">
-            <Button className="bg-primary hover:bg-primary/90 text-primary-foreground h-9 w-full">
-              <Zap className="mr-2 h-4 w-4" />
-              Simulate Payment
-            </Button>
-          </Link>
+          {canSimulate && (
+            <Link href="/dashboard/mock-kcb" className="w-full @[450px]/dashboard:w-auto">
+              <Button className="bg-primary hover:bg-primary/90 text-primary-foreground h-9 w-full">
+                <Zap className="mr-2 h-4 w-4" />
+                Simulate Payment
+              </Button>
+            </Link>
+          )}
         </div>
       </div>
 
