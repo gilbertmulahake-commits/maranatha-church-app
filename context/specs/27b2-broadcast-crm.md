@@ -191,8 +191,9 @@ Each step is one message. One command or one file per message. Full-file deliver
 
 **Schema & Migration:**
 - [ ] `npx prisma7 migrate dev --name add_broadcast_crm_and_titles` succeeds, no drops.
-- [ ] `npx prisma7 migrate status` reports the expected count (16 after this unit — was 15).
-- [ ] `BroadcastCampaign`, `BroadcastRecipient`, `EmailOptOut` tables exist; `User.title` column exists; `Role` enum contains `NATIONAL_SECRETARY`.
+- [ ] `npx prisma7 migrate status` reports the expected count (17 after this unit — was 16; 19c.1, 27A, 27B.1 added three migrations since the 13-count recorded at 20.6b).
+- [ ] `BroadcastCampaign`, `BroadcastRecipient`, `EmailOptOut` tables exist; `User.title` column exists; `Role` enum contains 
+`NATIONAL_SECRETARY`.
 - [ ] Existing users unaffected (title defaults to NULL).
 
 **Title & Salutation:**
