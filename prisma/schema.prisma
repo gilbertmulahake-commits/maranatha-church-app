@@ -150,6 +150,7 @@ model User {
   pastorate               Pastorate? @relation(fields: [pastorate_id], references: [id])
 
   // NEW: Bio-data
+  title             String?
   first_name        String?
   last_name         String?
   phone             String?
@@ -327,6 +328,44 @@ model NotificationOutbox {
 
   @@unique([type, recipient_id, event_id])
   @@index([status, created_at])
+}
+
+// --- UNIT 27B.2 MODELS ---
+
+model BroadcastCampaign {
+  id            String   @id @default(uuid())
+  subject       String
+  body_html     String   // supports {{salutation}}
+  segment_type  String   // "ALL_PASTORS" | "ALL_TREASURERS" | "REGION" | "PASTORATE"
+  segment_value String?  // region_id or pastorate_id
+  status        String   @default("Sending") // "Sending" | "Completed" | "Failed"
+  created_by    String
+  created_at    DateTime @default(now())
+
+  recipients BroadcastRecipient[]
+
+  @@index([status])
+  @@index([created_at])
+}
+
+model BroadcastRecipient {
+  id            String    @id @default(uuid())
+  campaign_id   String
+  campaign      BroadcastCampaign @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
+  user_id       String
+  email         String
+  status        String    @default("Pending") // "Pending" | "Sent" | "Bounced" | "Failed"
+  error_message String?
+  sent_at       DateTime?
+
+  @@unique([campaign_id, user_id])
+  @@index([status])
+}
+
+model EmailOptOut {
+  email      String   @id
+  reason     String   // "Unsubscribed" | "SpamComplaint" | "HardBounce"
+  created_at DateTime @default(now())
 }
 
 // --- ENUMS ---
