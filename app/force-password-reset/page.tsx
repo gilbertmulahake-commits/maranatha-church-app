@@ -1,29 +1,24 @@
 import { Suspense } from 'react'
 import { connection } from 'next/server'
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
-import { prisma } from '@/lib/prisma'
 import { Loader2 } from 'lucide-react'
 import { ForceResetForm } from './force-reset-form'
+import { getCurrentSession } from '@/lib/auth/current-user'
 
 async function ForceResetContent() {
   await connection()
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const session = await getCurrentSession()
+  if (!session) redirect('/login')
 
-  if (!user) {
-    redirect('/login')
-  }
-
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const { authUser, dbUser } = session
 
   // No flag → nothing to enforce, go to dashboard
   if (!dbUser || !dbUser.requires_password_reset) {
     redirect('/dashboard')
   }
 
-  return <ForceResetForm email={user.email || ''} />
+  return <ForceResetForm email={authUser.email || ''} />
 }
 
 export default function ForcePasswordResetPage() {

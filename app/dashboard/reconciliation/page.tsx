@@ -2,10 +2,9 @@ import { Suspense } from 'react'
 import { connection } from 'next/server'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
-import { prisma } from '@/lib/prisma'
 import { getReconciliationHubStats } from '@/lib/actions/reconciliation-actions'
-import { isFinanceAdmin } from '@/lib/auth/roles'
+import { isFinanceAdmin, isNationalTreasurer } from '@/lib/auth/roles'
+import { getCurrentDbUser } from '@/lib/auth/current-user'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Badge } from '@/components/ui/badge'
@@ -16,15 +15,11 @@ import { INFO_TOOLTIPS } from '@/lib/help/content'
 async function ReconciliationContent() {
   await connection()
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) redirect('/login')
-
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const dbUser = await getCurrentDbUser()
   if (!dbUser) redirect('/login')
 
   const allowed =
-    isFinanceAdmin(dbUser.role) || dbUser.role === 'NATIONAL_TREASURER'
+    isFinanceAdmin(dbUser.role) || isNationalTreasurer(dbUser.role)
   if (!allowed) redirect('/dashboard')
 
   const stats = await getReconciliationHubStats()

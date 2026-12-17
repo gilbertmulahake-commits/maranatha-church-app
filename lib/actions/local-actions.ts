@@ -1,8 +1,8 @@
 'use server'
 
 import { prisma } from '@/lib/prisma'
-import { createClient } from '@/lib/supabase/server'
 import { getPeriodStatus, getCreditPosition } from '@/lib/utils/financial'
+import { getCurrentSession } from '@/lib/auth/current-user'
 
 export type LocalChurchStats = {
   churchId: string
@@ -44,34 +44,32 @@ export type LocalChurchStats = {
 
 export async function getLocalChurchStats(): Promise<LocalChurchStats | { error: string }> {
   try {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return { error: 'Not authenticated' }
+    const session = await getCurrentSession()
+    if (!session) return { error: 'Not authenticated' }
 
-    const dbUser = await prisma.user.findUnique({
-      where: { id: user.id },
+    const { dbUser } = session
+    if (!dbUser || !dbUser.church_id) {
+      return { error: 'No church assigned to this user.' }
+    }
+
+    const church = await prisma.church.findUnique({
+      where: { id: dbUser.church_id },
       include: {
-        church: {
-          include: {
-            region: true,
-            payments: { 
-              where: { status: 'Paid' }, 
-              orderBy: { payment_date: 'desc' },
-              include: { allocations: true }
-            },
-            write_offs: {
-              where: { status: 'Approved' }
-            }
-          }
+        region: true,
+        payments: { 
+          where: { status: 'Paid' }, 
+          orderBy: { payment_date: 'desc' },
+          include: { allocations: true }
+        },
+        write_offs: {
+          where: { status: 'Approved' }
         }
       }
     })
 
-if (!dbUser || !dbUser.church) {
+    if (!church) {
       return { error: 'No church assigned to this user.' }
     }
-
-    const church = dbUser.church
 
     // Unit 20.6a: a soft-deleted church has no active dashboard. The
     // attached users are deactivated by softDeleteChurchTx and blocked at

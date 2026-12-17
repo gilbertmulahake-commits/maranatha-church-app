@@ -4,8 +4,9 @@ import { prisma } from '@/lib/prisma'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { logAudit } from '@/lib/actions/audit-actions'
-import { isOperationsAdmin } from '@/lib/auth/roles'
+import { isOperationsAdmin, isSystemAdmin } from '@/lib/auth/roles'
 import { PROTECTED_USER_IDS } from '@/lib/auth/protected-users'
+import { getCurrentSession } from '@/lib/auth/current-user'
 import { Role } from '@prisma/client'
 import { z } from 'zod'
 
@@ -36,15 +37,14 @@ export type UserProfile = {
 
 // Helper to verify the current user has Operations/Admin privileges
 async function verifyOperationsAdmin() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('Unauthorized')
-  
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const session = await getCurrentSession()
+  if (!session) throw new Error('Unauthorized')
+  const { authUser, dbUser } = session
+
   if (!dbUser || !isOperationsAdmin(dbUser.role)) {
     throw new Error('Forbidden: Requires Operations Admin privileges')
   }
-  return { actorId: user.id, actorEmail: user.email, actorRole: dbUser.role }
+  return { actorId: authUser.id, actorEmail: authUser.email, actorRole: dbUser.role }
 }
 
 export async function getSystemUsers(): Promise<SystemUser[]> {
@@ -62,7 +62,7 @@ export async function getSystemUsers(): Promise<SystemUser[]> {
 
     // Filter out protected accounts if the viewer is not SYSTEM_ADMIN
     const filteredUsers = users.filter(u => {
-      if (actorRole !== 'SYSTEM_ADMIN' && PROTECTED_USER_IDS.includes(u.id)) {
+      if (!isSystemAdmin(actorRole) && PROTECTED_USER_IDS.includes(u.id)) {
         return false
       }
       return true
@@ -86,12 +86,13 @@ export async function getSystemUsers(): Promise<SystemUser[]> {
 }
 
 export async function getCurrentUserProfile(): Promise<UserProfile | null> {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return null
+  const session = await getCurrentSession()
+  if (!session) return null
+  const baseUser = session.dbUser
+  if (!baseUser) return null
 
   const dbUser = await prisma.user.findUnique({
-    where: { id: user.id },
+    where: { id: baseUser.id },
     include: {
       region: { select: { name: true } },
       church: { select: { church_name: true } }
@@ -123,9 +124,10 @@ const ProfileSchema = z.object({
 
 export async function updateUserProfile(formData: FormData) {
   try {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return { error: 'Unauthorized' }
+    const session = await getCurrentSession()
+    if (!session) return { error: 'Unauthorized' }
+    const beforeUser = session.dbUser
+    if (!beforeUser) return { error: 'User not found' }
 
     const raw = {
       first_name: formData.get('first_name') ?? '',
@@ -139,11 +141,8 @@ export async function updateUserProfile(formData: FormData) {
       return { error: parsed.error.issues[0]?.message ?? 'Invalid profile data' }
     }
 
-    const beforeUser = await prisma.user.findUnique({ where: { id: user.id } })
-    if (!beforeUser) return { error: 'User not found' }
-
     await prisma.user.update({
-      where: { id: user.id },
+      where: { id: beforeUser.id },
       data: parsed.data,
     })
 
@@ -157,7 +156,7 @@ export async function updateUserProfile(formData: FormData) {
       await logAudit({
         action: 'USER_PROFILE_UPDATED',
         entity: 'User',
-        entityId: user.id,
+        entityId: beforeUser.id,
         beforeData: {
           first_name: beforeUser.first_name,
           last_name: beforeUser.last_name,
@@ -182,9 +181,10 @@ export async function updateUserProfile(formData: FormData) {
 
 export async function uploadProfilePhoto(formData: FormData) {
   try {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return { error: 'Unauthorized' }
+    const session = await getCurrentSession()
+    if (!session) return { error: 'Unauthorized' }
+    const { authUser, dbUser: beforeUser } = session
+    if (!beforeUser) return { error: 'User not found' }
 
     const file = formData.get('photo') as File
     if (!file || file.size === 0) {
@@ -200,12 +200,12 @@ export async function uploadProfilePhoto(formData: FormData) {
       return { error: 'File must be a JPEG, PNG, or WEBP image.' }
     }
 
-    const beforeUser = await prisma.user.findUnique({ where: { id: user.id } })
-    if (!beforeUser) return { error: 'User not found' }
+    const supabase = await createClient()
 
     // Sanitize filename and create path
+    // NOTE: path uses Supabase auth id — documented convention per architecture.md § 3.
     const safeName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_')
-    const filePath = `${user.id}/${Date.now()}-${safeName}`
+    const filePath = `${authUser.id}/${Date.now()}-${safeName}`
 
     // Upload to Supabase Storage
     const { error: uploadError } = await supabase.storage
@@ -223,7 +223,7 @@ export async function uploadProfilePhoto(formData: FormData) {
 
     // Update Prisma
     await prisma.user.update({
-      where: { id: user.id },
+      where: { id: beforeUser.id },
       data: { profile_photo_url: publicUrl }
     })
 
@@ -244,7 +244,7 @@ export async function uploadProfilePhoto(formData: FormData) {
     await logAudit({
       action: 'USER_PROFILE_UPDATED',
       entity: 'User',
-      entityId: user.id,
+      entityId: beforeUser.id,
       beforeData: { profile_photo_url: beforeUser.profile_photo_url },
       afterData: { profile_photo_url: publicUrl },
       metadata: { type: 'avatar_upload' }
@@ -271,7 +271,7 @@ export async function preProvisionUser(formData: FormData) {
     const pastorateId = (formData.get('pastorate_id') as string) || undefined
 
     if (!email) return { error: 'Email is required.' }
-    if (role === 'SYSTEM_ADMIN') {
+    if (isSystemAdmin(role)) {
       return { error: 'Cannot provision SYSTEM_ADMIN accounts via UI.' }
     }
 
@@ -312,7 +312,7 @@ export async function toggleUserStatus(userId: string, isActive: boolean) {
   try {
     const { actorRole } = await verifyOperationsAdmin()
 
-    if (PROTECTED_USER_IDS.includes(userId) && actorRole !== 'SYSTEM_ADMIN') {
+    if (PROTECTED_USER_IDS.includes(userId) && !isSystemAdmin(actorRole)) {
       return { error: 'Cannot modify protected accounts.' }
     }
 
@@ -344,7 +344,7 @@ export async function forcePasswordReset(userId: string, origin: string) {
   try {
     const { actorRole } = await verifyOperationsAdmin()
 
-    if (PROTECTED_USER_IDS.includes(userId) && actorRole !== 'SYSTEM_ADMIN') {
+    if (PROTECTED_USER_IDS.includes(userId) && !isSystemAdmin(actorRole)) {
       return { error: 'Cannot modify protected accounts.' }
     }
 
@@ -385,7 +385,7 @@ export async function updateUserRole(userId: string, newRole: string) {
   try {
     const { actorRole } = await verifyOperationsAdmin()
 
-    if (PROTECTED_USER_IDS.includes(userId) && actorRole !== 'SYSTEM_ADMIN') {
+    if (PROTECTED_USER_IDS.includes(userId) && !isSystemAdmin(actorRole)) {
       return { error: 'Cannot modify protected accounts.' }
     }
 
@@ -415,22 +415,20 @@ export async function updateUserRole(userId: string, newRole: string) {
 
 export async function clearPasswordResetFlag() {
   try {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return { error: 'Unauthorized' }
-
-    const beforeUser = await prisma.user.findUnique({ where: { id: user.id } })
+    const session = await getCurrentSession()
+    if (!session) return { error: 'Unauthorized' }
+    const beforeUser = session.dbUser
     if (!beforeUser) return { error: 'User not found' }
 
     await prisma.user.update({
-      where: { id: user.id },
+      where: { id: beforeUser.id },
       data: { requires_password_reset: false }
     })
 
     await logAudit({
       action: 'PASSWORD_CHANGED',
       entity: 'User',
-      entityId: user.id,
+      entityId: beforeUser.id,
       beforeData: { requires_password_reset: beforeUser.requires_password_reset },
       afterData: { requires_password_reset: false },
     })
@@ -443,12 +441,12 @@ export async function clearPasswordResetFlag() {
 
 export async function updatePasswordAndClearFlag(password: string) {
   try {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return { error: 'Unauthorized' }
-
-    const beforeUser = await prisma.user.findUnique({ where: { id: user.id } })
+    const session = await getCurrentSession()
+    if (!session) return { error: 'Unauthorized' }
+    const beforeUser = session.dbUser
     if (!beforeUser) return { error: 'User not found' }
+
+    const supabase = await createClient()
 
     // 1. Update the actual password in Supabase Auth
     const { error: authError } = await supabase.auth.updateUser({ password })
@@ -458,7 +456,7 @@ export async function updatePasswordAndClearFlag(password: string) {
 
     // 2. Clear the flag in Prisma
     await prisma.user.update({
-      where: { id: user.id },
+      where: { id: beforeUser.id },
       data: { requires_password_reset: false }
     })
 
@@ -466,7 +464,7 @@ export async function updatePasswordAndClearFlag(password: string) {
     await logAudit({
       action: 'PASSWORD_CHANGED',
       entity: 'User',
-      entityId: user.id,
+      entityId: beforeUser.id,
       beforeData: { requires_password_reset: true },
       afterData: { requires_password_reset: false },
     })

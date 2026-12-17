@@ -1,87 +1,81 @@
 import { prisma } from '@/lib/prisma'
-import { createClient } from '@/lib/supabase/server'
-import { isOperationsAdmin, isFinanceAdmin, isRegionalLevel } from '@/lib/auth/roles'
+import { getCurrentSession } from '@/lib/auth/current-user'
+import {
+  isOperationsAdmin,
+  isFinanceAdmin,
+  isRegionalLevel,
+  isNationalTreasurer,
+  isSystemAdmin,
+} from '@/lib/auth/roles'
 import type { Role } from '@prisma/client'
 
 export async function verifyOperationsAccess() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('Unauthorized')
-  
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const session = await getCurrentSession()
+  if (!session) throw new Error('Unauthorized')
+  const { authUser, dbUser } = session
   if (!dbUser) throw new Error('User not found')
 
   // Only Operations Admins or National Treasurers can modify the registry
-  const allowed = isOperationsAdmin(dbUser.role) || dbUser.role === 'NATIONAL_TREASURER'
+  const allowed = isOperationsAdmin(dbUser.role) || isNationalTreasurer(dbUser.role)
   if (!allowed) {
     throw new Error('Forbidden: Requires Operations Admin or National Treasurer privileges')
   }
-  return { actorId: user.id, actorEmail: user.email, actorRole: dbUser.role }
+  return { actorId: authUser.id, actorEmail: authUser.email, actorRole: dbUser.role }
 }
 
 export async function verifyFinanceAccess() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('Unauthorized')
-  
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const session = await getCurrentSession()
+  if (!session) throw new Error('Unauthorized')
+  const { authUser, dbUser } = session
   if (!dbUser) throw new Error('User not found')
 
   // Only Finance Admins or National Treasurers can modify payments
-  const allowed = isFinanceAdmin(dbUser.role) || dbUser.role === 'NATIONAL_TREASURER'
+  const allowed = isFinanceAdmin(dbUser.role) || isNationalTreasurer(dbUser.role)
   if (!allowed) {
     throw new Error('Forbidden: Requires Finance Admin or National Treasurer privileges')
   }
-  return { actorId: user.id, actorEmail: user.email, actorRole: dbUser.role }
+  return { actorId: authUser.id, actorEmail: authUser.email, actorRole: dbUser.role }
 }
 
 export async function verifyReconciliationAccess() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('Unauthorized')
-  
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const session = await getCurrentSession()
+  if (!session) throw new Error('Unauthorized')
+  const { authUser, dbUser } = session
   if (!dbUser) throw new Error('User not found')
 
   // Only Finance Admins, National Treasurers, or System Admins can access reconciliation
   const allowed =
-    isFinanceAdmin(dbUser.role) || dbUser.role === 'NATIONAL_TREASURER' || dbUser.role === 'SYSTEM_ADMIN'
+    isFinanceAdmin(dbUser.role) || isNationalTreasurer(dbUser.role) || isSystemAdmin(dbUser.role)
   if (!allowed) {
     throw new Error('Forbidden: Requires Finance Admin, Treasurer, or System Admin privileges')
   }
-  return { actorId: user.id, actorEmail: user.email, actorRole: dbUser.role }
+  return { actorId: authUser.id, actorEmail: authUser.email, actorRole: dbUser.role }
 }
 
 export async function verifyTreasurerAuthority() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('Unauthorized')
-  
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const session = await getCurrentSession()
+  if (!session) throw new Error('Unauthorized')
+  const { authUser, dbUser } = session
   if (!dbUser) throw new Error('User not found')
 
   // Only National Treasurer or System Admin — used for approvals and write-offs
-  const allowed =
-    dbUser.role === 'NATIONAL_TREASURER' || dbUser.role === 'SYSTEM_ADMIN'
+  const allowed = isNationalTreasurer(dbUser.role) || isSystemAdmin(dbUser.role)
   if (!allowed) {
     throw new Error('Forbidden: Requires National Treasurer or System Admin authority')
   }
-  return { actorId: user.id, actorEmail: user.email, actorRole: dbUser.role }
+  return { actorId: authUser.id, actorEmail: authUser.email, actorRole: dbUser.role }
 }
 
 export async function verifyReportsAccess() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('Unauthorized')
-  
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const session = await getCurrentSession()
+  if (!session) throw new Error('Unauthorized')
+  const { authUser, dbUser } = session
   if (!dbUser) throw new Error('User not found')
 
-  // All authenticated roles can access reports. 
+  // All authenticated roles can access reports.
   // Strict scoping is enforced by buildChurchWhere() / buildPaymentWhere() and RLS.
-  return { actorId: user.id, actorEmail: user.email, actorRole: dbUser.role, dbUser }
+  return { actorId: authUser.id, actorEmail: authUser.email, actorRole: dbUser.role, dbUser }
 }
-
 
 const CHURCH_SCOPED_ROLES: Role[] = ['CHURCH_TREASURER', 'LOCAL_PASTOR']
 const FINANCE_ROLES: Role[] = ['FINANCE_ADMIN', 'NATIONAL_TREASURER', 'SYSTEM_ADMIN']
@@ -92,18 +86,16 @@ const FINANCE_ROLES: Role[] = ['FINANCE_ADMIN', 'NATIONAL_TREASURER', 'SYSTEM_AD
  * Church-scoped roles may only act on their own church.
  */
 export async function verifyChurchPaymentAccess(churchId: string) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('Unauthorized')
-
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const session = await getCurrentSession()
+  if (!session) throw new Error('Unauthorized')
+  const { authUser, dbUser } = session
   if (!dbUser) throw new Error('User not found')
 
   if (FINANCE_ROLES.includes(dbUser.role)) {
-    return { actorId: user.id, actorEmail: user.email, actorRole: dbUser.role, dbUser }
+    return { actorId: authUser.id, actorEmail: authUser.email, actorRole: dbUser.role, dbUser }
   }
   if (CHURCH_SCOPED_ROLES.includes(dbUser.role) && dbUser.church_id === churchId) {
-    return { actorId: user.id, actorEmail: user.email, actorRole: dbUser.role, dbUser }
+    return { actorId: authUser.id, actorEmail: authUser.email, actorRole: dbUser.role, dbUser }
   }
   throw new Error('Forbidden: Requires church-scoped or finance-level access')
 }
@@ -115,11 +107,9 @@ export async function verifyChurchPaymentAccess(churchId: string) {
  * through the request workflow. Also refuses for churches already soft-deleted.
  */
 export async function verifyChurchDeletionRequestAccess(churchId: string) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('Unauthorized')
-
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const session = await getCurrentSession()
+  if (!session) throw new Error('Unauthorized')
+  const { authUser, dbUser } = session
   if (!dbUser) throw new Error('User not found')
 
   if (!isRegionalLevel(dbUser.role)) {
@@ -143,8 +133,8 @@ export async function verifyChurchDeletionRequestAccess(churchId: string) {
   }
 
   return {
-    actorId: user.id,
-    actorEmail: user.email,
+    actorId: authUser.id,
+    actorEmail: authUser.email,
     actorRole: dbUser.role,
     dbUser,
     church,

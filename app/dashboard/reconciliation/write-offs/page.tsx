@@ -1,24 +1,20 @@
 import { Suspense } from 'react'
 import { connection } from 'next/server'
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { getWriteOffs } from '@/lib/actions/writeoff-actions'
-import { isFinanceAdmin } from '@/lib/auth/roles'
+import { isFinanceAdmin, isNationalTreasurer } from '@/lib/auth/roles'
+import { getCurrentDbUser } from '@/lib/auth/current-user'
 import { WriteOffTable } from '@/components/reconciliation/writeoff-table'
 import { Skeleton } from '@/components/ui/skeleton'
 
 async function WriteOffsContent() {
   await connection()
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) redirect('/login')
-
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const dbUser = await getCurrentDbUser()
   if (!dbUser) redirect('/login')
 
-  if (!isFinanceAdmin(dbUser.role) && dbUser.role !== 'NATIONAL_TREASURER') {
+  if (!isFinanceAdmin(dbUser.role) && !isNationalTreasurer(dbUser.role)) {
     redirect('/dashboard')
   }
 

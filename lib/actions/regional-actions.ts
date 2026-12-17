@@ -1,8 +1,9 @@
 'use server'
 
 import { prisma } from '@/lib/prisma'
-import { createClient } from '@/lib/supabase/server'
 import { getExpectedUpToDate, getCreditBalance, getPeriodStatus } from '@/lib/utils/financial'
+import { getCurrentDbUser } from '@/lib/auth/current-user'
+import { isRegionalLevel } from '@/lib/auth/roles'
 
 export type RegionalChurchData = {
   id: string
@@ -55,14 +56,9 @@ export type RegionalStatsError = { error: string }
 
 export async function getRegionalStats(): Promise<RegionalStatsSuccess | RegionalStatsError> {
   try {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
+    const dbUser = await getCurrentDbUser()
 
-    if (!user) return { error: 'Not authenticated' }
-
-    const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
-
-    if (!dbUser || !['REGIONAL_CHAIRMAN', 'REGIONAL_TREASURER'].includes(dbUser.role) || !dbUser.region_id) {
+    if (!dbUser || !isRegionalLevel(dbUser.role) || !dbUser.region_id) {
       return { error: 'User is not a Regional role or has no assigned region.' }
     }
 

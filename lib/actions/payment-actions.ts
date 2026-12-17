@@ -1,7 +1,8 @@
 'use server'
 
 import { prisma } from '@/lib/prisma'
-import { createClient } from '@/lib/supabase/server'
+import { getCurrentDbUser } from '@/lib/auth/current-user'
+import { isRegionalLevel } from '@/lib/auth/roles'
 
 export type PaymentRow = {
   id: string
@@ -50,16 +51,12 @@ export async function getPayments(): Promise<{
   }
 
   try {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    
-    if (!user) return emptyState
+    const dbUser = await getCurrentDbUser()
+    if (!dbUser) return emptyState
 
-    const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
-
-    // 1. Enforce Regional Isolation
+    // 1. Enforce Regional Isolation (Invariant 2 — fail closed on null dbUser)
     let whereClause = {}
-    if (dbUser?.role === 'REGIONAL_CHAIRMAN' || dbUser?.role === 'REGIONAL_TREASURER') {
+    if (isRegionalLevel(dbUser.role)) {
       whereClause = {
         church: { region_id: dbUser.region_id }
       }

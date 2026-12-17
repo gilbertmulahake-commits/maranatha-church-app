@@ -5,26 +5,26 @@ import { AppSidebar } from '@/components/layout/app-sidebar'
 import { SiteHeader } from '@/components/layout/site-header'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
-import { prisma } from '@/lib/prisma'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getUnresolvedCounts } from '@/lib/actions/reconciliation-actions'
 import { getPendingChurchDeletionCount } from '@/lib/actions/church-deletion-request-actions'
 import { isFinanceAdmin, isNationalTreasurer } from '@/lib/auth/roles'
+import { getCurrentSession } from '@/lib/auth/current-user'
 import { HelpDrawerProvider } from '@/components/help/help-drawer-provider'
 
 async function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
   await connection()
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const session = await getCurrentSession()
 
-  if (!user) {
+  if (!session) {
     redirect('/login')
   }
 
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const { authUser, dbUser } = session
 
   if (dbUser && !dbUser.is_active) {
+    const supabase = await createClient()
     await supabase.auth.signOut()
     redirect('/login?error=account_disabled')
   }
@@ -59,7 +59,7 @@ async function AuthenticatedLayout({ children }: { children: React.ReactNode }) 
       >
         <AppSidebar
           role={role}
-          userEmail={user.email}
+          userEmail={authUser.email}
           firstName={dbUser?.first_name ?? null}
           lastName={dbUser?.last_name ?? null}
           profilePhotoUrl={dbUser?.profile_photo_url ?? null}

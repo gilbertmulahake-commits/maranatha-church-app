@@ -39,7 +39,7 @@ The following 13 vulnerabilities remain in the dependency tree after `npm audit 
 
 ## Issue 3 — OAuth users get role=null on dashboard
 
-**Status:** OPEN
+**Status:** **Status:** RESOLVED (2026-12-17)
 **Found:** 2026-12-17 (during QA testing of Unit 27A/27b.1)
 
 **Reproduction:**
@@ -61,3 +61,16 @@ The following 13 vulnerabilities remain in the dependency tree after `npm audit 
 **Proposed fix:** Add a `getCurrentDbUser()` helper that resolves by `id` → `google_workspace_id` → `email` (in that order). Sweep all `findUnique({ where: { id: user.id } })` sites in dashboard layout/pages and auth-guard helpers to use the helper.
 
 **Governing spec:** Unit 27 Phase A — Pre-Provisioning and Matrix Roles.
+
+**Resolution:** Root-caused and swept in a single session. Added `getAuthUser()` / `getCurrentDbUser()` / `getCurrentSession()` in `lib/auth/current-user.ts` — all `cache()`-wrapped, single lookup per request via `id` → `google_workspace_id` → `email` (single `findFirst` with `OR`). Replaced all 30+ `prisma.user.findUnique({ where: { id: user.id } })` sites across layout, pages, guards, and actions with the helper. Converted 8 string-equality role checks in the same sweep to the predicates from `lib/auth/roles.ts` (`isRegionalLevel`, `isNationalTreasurer`, `isSystemAdmin`, `isFinanceAdmin`).
+
+**Findings beyond the original diagnosis — fixed in the same sweep:**
+- **Finding 2** (`lib/actions/audit-actions.ts`) — `logAudit()` silently returned early for OAuth pre-provisioned users because its `dbUser` lookup returned `null`. Every mutation an OAuth user made was unaudited. Now uses `getCurrentSession()`.
+- **Finding 3** (`lib/actions/user-actions.ts`) — 4× `entityId: user.id` in audit payloads stored the Supabase id, not the Prisma `User.id`. For OAuth users these differ → broken forensic link. Now `entityId: beforeUser.id`.
+- **Finding G** (`lib/actions/payment-actions.ts`) — `dbUser?.role === 'REGIONAL_CHAIRMAN' || 'REGIONAL_TREASURER'` string check. For OAuth pre-provisioned users, `dbUser` was `null` → the region-isolation `whereClause` was skipped → a Regional Chairman saw national-scope payments. **Invariant 2 (Data Isolation) breach for the OAuth user class.** Now `isRegionalLevel(dbUser.role)` + fail-closed on null `dbUser` (returns `emptyState`).
+- **Finding H** (`lib/actions/regional-actions.ts`) — string-equality role check locked OAuth Regional Chairmen/Treasurers out of the Regional Dashboard entirely with "User is not a Regional role". Now `isRegionalLevel(dbUser.role)`.
+- **Finding J** (`lib/actions/user-actions.ts`) — 4× `actorRole !== 'SYSTEM_ADMIN'` and 1× `role === 'SYSTEM_ADMIN'` string checks. Converted to `!isSystemAdmin(actorRole)` / `isSystemAdmin(role)`.
+- **C / E / F (false alarms)** — original diagnosis assumed `isFinanceAdmin` returned only `FINANCE_ADMIN`. It already includes `SYSTEM_ADMIN`. No SYSTEM_ADMIN additions were needed; only the string-equality branch was converted to `isNationalTreasurer(role)`.
+- **Finding I** (`lib/auth/guards.ts`) — 6 string-equality role checks in the 4 core guards converted to predicates in the same edit; the `FINANCE_ROLES` / `CHURCH_SCOPED_ROLES` typed `Role[]` arrays were kept as-is (constant arrays, not inline string checks).
+
+**Gate:** `tsc --noEmit` clean, `lint` 0/0, `build` 34/34 (unchanged — no new routes). Zero protected files touched (`components/ui/*`, `lib/utils.ts` twMerge block, `prisma/migrations/*`).

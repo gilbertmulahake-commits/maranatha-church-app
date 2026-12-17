@@ -4,19 +4,18 @@ import { getSystemUsers } from '@/lib/actions/user-actions'
 import { prisma } from '@/lib/prisma'
 import { UsersTable } from '@/components/users/users-table'
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
 import { Skeleton } from '@/components/ui/skeleton'
 import { isNationalLevel } from '@/lib/auth/roles'
+import { getCurrentSession } from '@/lib/auth/current-user'
 
 async function UsersContent() {
   await connection()
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) redirect('/login')
+  const session = await getCurrentSession()
+  if (!session) redirect('/login')
 
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
-  
+  const { dbUser } = session
+
   if (!dbUser || !isNationalLevel(dbUser.role)) {
     redirect('/dashboard')
   }

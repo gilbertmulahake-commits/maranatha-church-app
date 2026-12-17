@@ -77,6 +77,9 @@
 - **Never auto-create SYSTEM_ADMIN accounts** via inviteUser. They must be created manually via the Supabase dashboard or a one-off seed script.
 - **Client handover checklist:** Before handing credentials to the client, verify that (a) at least one SYSTEM_ADMIN account exists and is protected, (b) the client's National Treasurer account is separate, (c) the client CANNOT see the SYSTEM_ADMIN account in their Users list.
 
+### Current-user resolution (Issue 3 fix, 2026-12-17)
+Never call `prisma.user.findUnique({ where: { id: user.id } })` for the authenticated user. Always call `getCurrentDbUser()` (or `getCurrentSession()` when both the Supabase identity and Prisma row are needed) from `lib/auth/current-user.ts`. The helper is `cache()`-wrapped for one-resolution-per-request, resolves by `id` → `google_workspace_id` → `email`, and handles both invite-flow and OAuth pre-provisioned users. See `architecture.md` § "Architecture Decisions" and `progress-tracker.md` § "Architecture Decisions".
+
 ## RBAC Guard Pattern (Unit 16.5 / 18.1)
 - **All mutations** must call the appropriate guard at the top of the `try` block:
   - `verifyOperationsAccess()` — Church/Region/User mutations (Operations Admin or Treasurer)

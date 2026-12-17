@@ -1,24 +1,20 @@
 import { Suspense } from 'react'
 import { connection } from 'next/server'
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
-import { prisma } from '@/lib/prisma'
 import { getPendingApprovals } from '@/lib/actions/manual-entry-actions'
 import { PendingApprovalsTable } from '@/components/reconciliation/pending-approvals-table'
 import { Skeleton } from '@/components/ui/skeleton'
+import { getCurrentDbUser } from '@/lib/auth/current-user'
+import { isNationalTreasurer, isSystemAdmin } from '@/lib/auth/roles'
 
 async function PendingApprovalsContent() {
   await connection()
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) redirect('/login')
-
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
+  const dbUser = await getCurrentDbUser()
   if (!dbUser) redirect('/login')
 
   // Only Treasurer and System Admin can view this queue
-  if (dbUser.role !== 'NATIONAL_TREASURER' && dbUser.role !== 'SYSTEM_ADMIN') {
+  if (!isNationalTreasurer(dbUser.role) && !isSystemAdmin(dbUser.role)) {
     redirect('/dashboard')
   }
 

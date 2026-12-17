@@ -1,7 +1,7 @@
 'use server'
 
 import { prisma } from '@/lib/prisma'
-import { createClient } from '@/lib/supabase/server'
+import { getCurrentSession } from '@/lib/auth/current-user'
 
 export type AuditPayload = {
   action: string        // e.g., 'USER_DEACTIVATED', 'CHURCH_UPDATED'
@@ -21,23 +21,16 @@ export type AuditPayload = {
  */
 export async function logAudit(payload: AuditPayload) {
   try {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
+    const session = await getCurrentSession()
+    if (!session) return
+    const { authUser, dbUser } = session
     
-    if (!user || !user.email) return
-
-    // Get the actor's role from the DB to ensure accuracy
-    const dbUser = await prisma.user.findUnique({ 
-      where: { id: user.id },
-      select: { role: true }
-    })
-    
-    if (!dbUser) return
+    if (!authUser.email || !dbUser) return
 
     await prisma.auditLog.create({
       data: {
-        actor_id: user.id,
-        actor_email: user.email,
+        actor_id: authUser.id,
+        actor_email: authUser.email,
         actor_role: dbUser.role,
         action: payload.action,
         entity: payload.entity,

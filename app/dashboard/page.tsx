@@ -1,29 +1,24 @@
 import { connection } from 'next/server'
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
-import { prisma } from '@/lib/prisma'
 import { Suspense } from 'react'
 import { getDashboardStats } from '@/lib/actions/dashboard-actions'
 import { getRegionalScores } from '@/lib/actions/scoring-actions'
 import { Skeleton } from '@/components/ui/skeleton'
 import { KpiGrid } from '@/components/ui/kpi-grid'
 import { DashboardView } from '@/components/dashboard/dashboard-view'
+import { getCurrentDbUser } from '@/lib/auth/current-user'
+import { isRegionalLevel, isLocalLevel } from '@/lib/auth/roles'
 
 async function DashboardContent() {
   await connection()
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const dbUser = await getCurrentDbUser()
 
-  if (user) {
-    const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
-
-    if (dbUser?.role === 'REGIONAL_CHAIRMAN' || dbUser?.role === 'REGIONAL_TREASURER') {
-      redirect('/dashboard/regional')
-    }
-    if (dbUser?.role === 'LOCAL_PASTOR' || dbUser?.role === 'CHURCH_TREASURER') {
-      redirect('/dashboard/local')
-    }
+  if (isRegionalLevel(dbUser?.role)) {
+    redirect('/dashboard/regional')
+  }
+  if (isLocalLevel(dbUser?.role)) {
+    redirect('/dashboard/local')
   }
 
   const [stats, scores] = await Promise.all([

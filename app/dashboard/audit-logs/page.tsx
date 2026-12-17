@@ -1,22 +1,20 @@
 import { Suspense } from 'react'
 import { connection } from 'next/server'
-import { prisma } from '@/lib/prisma'
 import { getAuditLogs } from '@/lib/actions/audit-actions'
 import { AuditLogTable } from '@/components/audit/audit-log-table'
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
 import { Skeleton } from '@/components/ui/skeleton'
 import { isNationalLevel } from '@/lib/auth/roles'
+import { getCurrentSession } from '@/lib/auth/current-user'
 
 async function AuditLogsContent() {
   await connection()
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) redirect('/login')
+  const session = await getCurrentSession()
+  if (!session) redirect('/login')
 
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } })
-  
+  const { dbUser } = session
+
   // RBAC: Only SYSTEM_ADMIN + National roles can access
   if (!dbUser || !isNationalLevel(dbUser.role)) {
     redirect('/dashboard')
