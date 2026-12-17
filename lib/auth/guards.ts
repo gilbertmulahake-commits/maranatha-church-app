@@ -15,8 +15,9 @@ export async function verifyOperationsAccess() {
   const { authUser, dbUser } = session
   if (!dbUser) throw new Error('User not found')
 
-  // Only Operations Admins or National Treasurers can modify the registry
-  const allowed = isOperationsAdmin(dbUser.role) || isNationalTreasurer(dbUser.role)
+  // Operations-domain authority. isOperationsAdmin now includes NATIONAL_TREASURER
+  // (client decision 2026-12-17), so no separate Treasurer check is needed here.
+  const allowed = isOperationsAdmin(dbUser.role)
   if (!allowed) {
     throw new Error('Forbidden: Requires Operations Admin or National Treasurer privileges')
   }

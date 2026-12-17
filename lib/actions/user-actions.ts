@@ -42,7 +42,7 @@ async function verifyOperationsAdmin() {
   const { authUser, dbUser } = session
 
   if (!dbUser || !isOperationsAdmin(dbUser.role)) {
-    throw new Error('Forbidden: Requires Operations Admin privileges')
+    throw new Error('Forbidden: Requires Operations Admin or National Treasurer privileges')
   }
   return { actorId: authUser.id, actorEmail: authUser.email, actorRole: dbUser.role }
 }

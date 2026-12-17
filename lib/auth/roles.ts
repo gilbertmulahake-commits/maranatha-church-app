@@ -43,8 +43,13 @@ export function isFinanceAdmin(role: Role | string | null | undefined): boolean 
   return role === 'FINANCE_ADMIN' || role === 'SYSTEM_ADMIN'
 }
 
+// Operations-domain capability. Includes NATIONAL_TREASURER per the 2026-12-17
+// client decision ("custodian of the system in the Ministry") — this unlocks
+// Users management (sidebar nav, /dashboard/users, user-actions
+// verifyOperationsAdmin, System Configuration Management Surfaces link) for
+// the Treasurer. Mock KCB remains gated to isFinanceAdmin only.
 export function isOperationsAdmin(role: Role | string | null | undefined): boolean {
-  return role === 'OPERATIONS_ADMIN' || role === 'SYSTEM_ADMIN'
+  return role === 'OPERATIONS_ADMIN' || role === 'SYSTEM_ADMIN' || role === 'NATIONAL_TREASURER'
 }
 
 export function isNationalTreasurer(role: Role | string | null | undefined): boolean {

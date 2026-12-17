@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma'
 import { UsersTable } from '@/components/users/users-table'
 import { redirect } from 'next/navigation'
 import { Skeleton } from '@/components/ui/skeleton'
-import { isNationalLevel } from '@/lib/auth/roles'
+import { isOperationsAdmin } from '@/lib/auth/roles'
 import { getCurrentSession } from '@/lib/auth/current-user'
 
 async function UsersContent() {
@@ -16,7 +16,7 @@ async function UsersContent() {
 
   const { dbUser } = session
 
-  if (!dbUser || !isNationalLevel(dbUser.role)) {
+  if (!dbUser || !isOperationsAdmin(dbUser.role)) {
     redirect('/dashboard')
   }
 
