@@ -81,8 +81,10 @@ export async function queueNotification(
 
 /**
  * Convenience wrapper for payment receipts — queues BOTH SMS and EMAIL rows
- * for a confirmed payment. Resolves the church's treasurer (or local pastor)
- * as the email recipient; falls back to SMS-only if no user exists yet.
+ * for a confirmed payment. Resolves an active user attached to the church
+ * as the email recipient (treasurer → pastor → any other attached user,
+ * covering Unit 27A matrix assignments); falls back to SMS-only if the
+ * church has no attached user.
  *
  * MUST be called inside prisma.$transaction alongside the payment write.
  */
@@ -119,18 +121,33 @@ export async function queueReceiptNotifications(
   }
 
   // ── EMAIL ───────────────────────────────────────────────────────────────
-  // Look up an active user of this church — treasurer preferred, pastor as
-  // fallback. Single query; enum ordering is alphabetical ('CHURCH_TREASURER'
-  // < 'LOCAL_PASTOR').
-  const recipient = await tx.user.findFirst({
+  // Resolve an active user attached to this church. Preference order:
+  //   1. CHURCH_TREASURER — the church's own finance officer
+  //   2. LOCAL_PASTOR     — the church's pastor
+  //   3. Any other active user attached to the church. Unit 27A matrix
+  //      roles allow a National user (e.g. NATIONAL_TREASURER who is also
+  //      the church's pastor — the Context Switcher case) to carry a
+  //      church_id. Without this fallback, a church whose only attached
+  //      user holds a National primary role never gets receipt emails.
+  //
+  // Selection is done in JS: Postgres orders enum columns by declaration
+  // order, not alphabetically, so `orderBy: { role: 'asc' }` cannot encode
+  // the preference above. The query is ordered by created_at for a stable
+  // fallback pick when no local role is present.
+  const candidates = await tx.user.findMany({
     where: {
       church_id: data.church_id,
       is_active: true,
-      role: { in: ['CHURCH_TREASURER', 'LOCAL_PASTOR'] },
     },
-    orderBy: { role: 'asc' },
-    select: { id: true, email: true },
+    orderBy: { created_at: 'asc' },
+    select: { id: true, email: true, role: true },
   })
+
+  const recipient =
+    candidates.find((u) => u.role === 'CHURCH_TREASURER') ??
+    candidates.find((u) => u.role === 'LOCAL_PASTOR') ??
+    candidates[0] ??
+    null
 
   if (recipient) {
     const outbox = await queueNotification(tx, {
