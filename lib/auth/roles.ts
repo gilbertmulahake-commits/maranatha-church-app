@@ -8,7 +8,8 @@ export const NATIONAL_ROLES: Role[] = [
   'FINANCE_ADMIN',
   'OPERATIONS_ADMIN',
   'NATIONAL_TREASURER',
-  'NATIONAL_OVERSEER'
+  'NATIONAL_OVERSEER',
+  'NATIONAL_SECRETARY'
 ]
 
 export const REGIONAL_ROLES: Role[] = [
@@ -54,6 +55,19 @@ export function isOperationsAdmin(role: Role | string | null | undefined): boole
 
 export function isNationalTreasurer(role: Role | string | null | undefined): boolean {
   return role === 'NATIONAL_TREASURER'
+}
+
+// Unit 27B.2 (Communications). Per the 2026-12-17 design brief: National
+// Secretary owns Communications (Calendar, Newsletters, Statements);
+// National Overseer is the spiritual head of the ministry and sends national
+// communications directly. Both predicates are direct role equality — matches
+// isNationalTreasurer precedent.
+export function isNationalSecretary(role: Role | string | null | undefined): boolean {
+  return role === 'NATIONAL_SECRETARY'
+}
+
+export function isNationalOverseer(role: Role | string | null | undefined): boolean {
+  return role === 'NATIONAL_OVERSEER'
 }
 
 // Report-layer role mapping. Returns the report visibility bucket for a user.

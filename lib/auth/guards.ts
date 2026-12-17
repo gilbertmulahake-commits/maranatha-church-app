@@ -5,6 +5,8 @@ import {
   isFinanceAdmin,
   isRegionalLevel,
   isNationalTreasurer,
+  isNationalSecretary,
+  isNationalOverseer,
   isSystemAdmin,
 } from '@/lib/auth/roles'
 import type { Role } from '@prisma/client'
@@ -140,4 +142,36 @@ export async function verifyChurchDeletionRequestAccess(churchId: string) {
     dbUser,
     church,
   }
+}
+
+/**
+ * Guard for the Communications surface (Unit 27B.2).
+ * Allowlist per spec + 2026-12-17 design brief:
+ *   - NATIONAL_SECRETARY  — Communications-domain owner (Calendar, Newsletters, Statements)
+ *   - NATIONAL_OVERSEER   — spiritual head of the ministry; sends national communications
+ *   - NATIONAL_TREASURER  — per brief; sends directly (no approval workflow in 27B.2)
+ *   - isOperationsAdmin   — OPERATIONS_ADMIN + SYSTEM_ADMIN
+ *
+ * Note: isOperationsAdmin already includes NATIONAL_TREASURER — the explicit
+ * isNationalTreasurer check is retained for readability (per amended spec,
+ * Amendment 3). No inline `role === 'SYSTEM_ADMIN'` checks — isOperationsAdmin
+ * covers SYSTEM_ADMIN.
+ */
+export async function verifyCommunicationsAccess() {
+  const session = await getCurrentSession()
+  if (!session) throw new Error('Unauthorized')
+  const { authUser, dbUser } = session
+  if (!dbUser) throw new Error('User not found')
+
+  const allowed =
+    isNationalSecretary(dbUser.role) ||
+    isNationalOverseer(dbUser.role) ||
+    isNationalTreasurer(dbUser.role) ||
+    isOperationsAdmin(dbUser.role)
+  if (!allowed) {
+    throw new Error(
+      'Forbidden: Requires National Secretary, National Overseer, National Treasurer, or Operations Admin privileges'
+    )
+  }
+  return { actorId: authUser.id, actorEmail: authUser.email, actorRole: dbUser.role, dbUser }
 }
