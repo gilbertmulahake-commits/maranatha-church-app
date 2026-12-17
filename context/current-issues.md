@@ -36,3 +36,28 @@ The following 13 vulnerabilities remain in the dependency tree after `npm audit 
 | `zod` in `inngest` | High | Inngest's internal Zod (v3) | Inngest events come only from our own trusted server, not user input. `--force` fix downgrades Inngest to v0.3 (breaking). | When Inngest upgrades to Zod v4. |
 
 **Monitoring:** These are reviewed quarterly. Vercel runs `npm audit` in CI and will notify if any new critical is introduced.
+
+## Issue 3 — OAuth users get role=null on dashboard
+
+**Status:** OPEN
+**Found:** 2026-12-17 (during QA testing of Unit 27A/27b.1)
+
+**Reproduction:**
+1. Sign in via Google as a pre-provisioned user (e.g. `gilbertkangie@maranathafaithassemblies-ke.org`)
+2. Land on `/dashboard`
+
+**Expected:** Sidebar shows National-tier nav, Context Switcher visible, `/dashboard/users` opens, `/dashboard/local` shows the assigned church.
+
+**Actual:**
+- Sidebar shows local-tier menu (Church Dashboard / Reports) — role was `null`
+- NavUser badge shows "Church Treasurer" (fallback)
+- Context Switcher does not render
+- `/dashboard/users` bounces back to `/dashboard`
+- `/dashboard/local` shows "No church assigned to this user"
+- Main `/dashboard` still renders National content (uses email-based lookup somewhere)
+
+**Root cause:** `app/dashboard/layout.tsx`, `app/dashboard/users/page.tsx`, `app/dashboard/local/page.tsx` and several action guards do `prisma.user.findUnique({ where: { id: user.id } })`. For pre-provisioned OAuth users, Prisma `User.id` ≠ Supabase auth user id. The callback linked them via `google_workspace_id` but lookups never use that field. Users created via the original invite flow (e.g. SYSTEM_ADMIN) have `id === google_workspace_id` so they work; OAuth pre-provisioned users do not.
+
+**Proposed fix:** Add a `getCurrentDbUser()` helper that resolves by `id` → `google_workspace_id` → `email` (in that order). Sweep all `findUnique({ where: { id: user.id } })` sites in dashboard layout/pages and auth-guard helpers to use the helper.
+
+**Governing spec:** Unit 27 Phase A — Pre-Provisioning and Matrix Roles.

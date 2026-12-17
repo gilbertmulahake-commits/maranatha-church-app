@@ -88,3 +88,39 @@ export const processOutboxEvent = inngest.createFunction(
     return { processed: outboxId }
   }
 )
+
+/**
+ * Safety-net sweep: every 5 minutes, picks up Pending rows older than 5 minutes.
+ * Guarantees eventual delivery even if the initial inngest.send() was lost.
+ */
+export const sweepPendingOutbox = inngest.createFunction(
+  {
+    id: 'sweep-pending-outbox',
+    triggers: { cron: '*/5 * * * *' },
+  },
+  async () => {
+    const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000)
+
+    const pending = await prisma.notificationOutbox.findMany({
+      where: {
+        status: 'Pending',
+        retry_count: { lt: MAX_RETRIES },
+        created_at: { lt: fiveMinutesAgo },
+      },
+      take: 50,
+      orderBy: { created_at: 'asc' },
+    })
+
+    const results: string[] = []
+    for (const row of pending) {
+      try {
+        await processOne(row.id)
+        results.push(`sent:${row.id}`)
+      } catch {
+        results.push(`retry:${row.id}`)
+      }
+    }
+
+    return { swept: results.length, details: results }
+  }
+)

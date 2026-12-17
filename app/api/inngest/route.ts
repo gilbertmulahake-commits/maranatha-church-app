@@ -1,8 +1,8 @@
 import { serve } from 'inngest/next'
 import { inngest } from '@/lib/inngest/client'
-import { processOutboxEvent } from '@/lib/inngest/functions'
+import { processOutboxEvent, sweepPendingOutbox } from '@/lib/inngest/functions'
 
 export const { GET, POST, PUT } = serve({
   client: inngest,
-  functions: [processOutboxEvent],
+  functions: [processOutboxEvent, sweepPendingOutbox],
 })
