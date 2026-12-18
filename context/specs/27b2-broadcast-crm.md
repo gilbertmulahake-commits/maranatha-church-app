@@ -243,5 +243,5 @@ Each step is one message. One command or one file per message. Full-file deliver
 **Closing gate:**
 - [ ] `npx tsc --noEmit` — clean.
 - [ ] `npm run lint` — 0 warnings, 0 errors.
-- [ ] `npm run build` — 35/35 pages (was 34; +1 for `/dashboard/communications`).
+- [ ] `npm run build` — 36/36 routes (was 34; +2 for `/dashboard/communications` + `/api/webhooks/postmark`).
 - [ ] No invariant in `architecture.md` violated (Invariant 4 in particular — broadcast must NOT run in request cycle).
