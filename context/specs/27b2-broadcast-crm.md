@@ -55,7 +55,7 @@ Users with `is_active = false` are excluded from every segment. Users whose emai
 ### Dependencies
 
 - **Packages:** none new (uses existing `inngest`, `postmark`).
-- **Postmark (manual step):** In the Postmark dashboard, create a second Message Stream named `broadcast` (type: Broadcast). Point its webhook URL to `https://<your-domain>/api/webhooks/postmark?token=<POSTMARK_WEBHOOK_SECRET>`.
+- **Postmark (verified 2026-12-18):** Both Message Streams the code uses exist as Postmark's **server defaults** — no creation step needed. The **Default Broadcast Stream** has API ID `broadcast` (code uses `MessageStream: 'broadcast'` for campaign sends); the **Default Transactional Stream** has API ID `outbound` (code already uses `'outbound'` for transactional — verified working in Test 4). The only manual Postmark step is adding a **webhook** — URL `https://<your-domain>/api/webhooks/postmark?token=<POSTMARK_WEBHOOK_SECRET>`, triggers: Bounce + SpamComplaint. Postmark's Test Mode limits delivery to verified sender addresses only (currently `gilbertkangie@maranathafaithassemblies-ke.org`); QA validates the flow under Test Mode — full delivery to any address requires the account out of review.
 - **New env var:** `POSTMARK_WEBHOOK_SECRET` — random string used to authenticate inbound webhook POSTs.
 
 ### Files to Create / Modify
