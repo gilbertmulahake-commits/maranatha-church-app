@@ -119,7 +119,7 @@ export function PreProvisionUserDialog({
               <option value="OPERATIONS_ADMIN">Operations Admin</option>
               <option value="REGIONAL_CHAIRMAN">Regional Chairman</option>
               <option value="REGIONAL_TREASURER">Regional Treasurer</option>
-              <option value="PASTORATE_PASTOR">Pastorate Pastor</option>
+              <option value="PASTORATE_PASTOR" disabled>Pastorate Pastor (Pending activation — Unit 27C)</option>
               <option value="LOCAL_PASTOR">Local Pastor</option>
               <option value="CHURCH_TREASURER">Church Treasurer</option>
             </select>
