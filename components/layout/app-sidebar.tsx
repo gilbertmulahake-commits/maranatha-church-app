@@ -15,6 +15,7 @@ import {
   IconScale,
   IconTrash,
   IconHelp,
+  IconSpeakerphone,
 } from '@tabler/icons-react'
 import {
   Sidebar,
@@ -29,7 +30,15 @@ import {
 import { NavMain } from './nav-main'
 import { NavUser } from './nav-user'
 import { Role } from '@prisma/client'
-import { isNationalLevel, isRegionalLevel, isFinanceAdmin, isOperationsAdmin, isNationalTreasurer } from '@/lib/auth/roles'
+import {
+  isNationalLevel,
+  isRegionalLevel,
+  isFinanceAdmin,
+  isOperationsAdmin,
+  isNationalTreasurer,
+  isNationalSecretary,
+  isNationalOverseer,
+} from '@/lib/auth/roles'
 
 type NavItem = {
   title: string
@@ -66,7 +75,9 @@ export function AppSidebar({
       { title: 'Payments', url: '/dashboard/payments', icon: IconCreditCard },
     ]
 
-    // Deletion Requests — Operations Admin, System Admin, National Treasurer
+    // Deletion Requests — Operations Admin, System Admin, National Treasurer.
+    // (isOperationsAdmin already includes NATIONAL_TREASURER after Batch F —
+    // the `|| isNationalTreasurer` is redundant but harmless; kept for clarity.)
     if (isOperationsAdmin(role) || isNationalTreasurer(role)) {
       nationalNav.push({
         title: 'Deletion Requests',
@@ -76,9 +87,25 @@ export function AppSidebar({
       })
     }
 
-    // Users — Operations Admin and System Admin only
+    // Users — Operations Admin, System Admin, National Treasurer (Batch F)
     if (isOperationsAdmin(role)) {
       nationalNav.push({ title: 'Users', url: '/dashboard/users', icon: IconUsers })
+    }
+
+    // Communications — National Secretary, National Overseer, National Treasurer,
+    // Operations Admin, System Admin (Unit 27B.2 amended spec item 13).
+    // Predicate matches verifyCommunicationsAccess() exactly.
+    if (
+      isNationalSecretary(role) ||
+      isNationalOverseer(role) ||
+      isNationalTreasurer(role) ||
+      isOperationsAdmin(role)
+    ) {
+      nationalNav.push({
+        title: 'Communications',
+        url: '/dashboard/communications',
+        icon: IconSpeakerphone,
+      })
     }
 
     nationalNav.push({ title: 'Reports', url: '/dashboard/reports', icon: IconFileText })
@@ -95,8 +122,8 @@ export function AppSidebar({
 
     nationalNav.push({ title: 'Audit Logs', url: '/dashboard/audit-logs', icon: IconHistory })
 
-    // Mock KCB — Finance Admin and System Admin only
-    if (isFinanceAdmin(role)) {
+    // Mock KCB — Finance Admin, National Treasurer, System Admin (Batch G)
+    if (isFinanceAdmin(role) || isNationalTreasurer(role)) {
       nationalNav.push({ title: 'Mock KCB', url: '/dashboard/mock-kcb', icon: IconBolt })
     }
 
