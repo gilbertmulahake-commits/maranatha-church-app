@@ -151,13 +151,14 @@ async function safeLogSms(
 
 // ============================================================================
 // SENDER IDENTITY HELPER
+// Unit 27C: 'PASTORATE' added for the Pastorate Dashboard's reminder button.
 // ============================================================================
-type SenderRole = 'NATIONAL' | 'REGIONAL'
+type SenderRole = 'NATIONAL' | 'REGIONAL' | 'PASTORATE'
 
 function getSenderLabel(role: SenderRole): string {
-  return role === 'NATIONAL'
-    ? 'the Maranatha National Office'
-    : 'the Maranatha Regional Office'
+  if (role === 'NATIONAL') return 'the Maranatha National Office'
+  if (role === 'PASTORATE') return 'the Maranatha Pastorate Office'
+  return 'the Maranatha Regional Office'
 }
 
 // ============================================================================
