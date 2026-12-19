@@ -1,5 +1,5 @@
 import { Prisma, User } from '@prisma/client'
-import { isNationalLevel } from '@/lib/auth/roles'
+import { isNationalLevel, isRegionalLevel, isLocalLevel, isPastorateLevel } from '@/lib/auth/roles'
 
 const FAIL_CLOSED_ID = '00000000-0000-0000-0000-000000000000'
 
@@ -15,6 +15,11 @@ const FAIL_CLOSED_ID = '00000000-0000-0000-0000-000000000000'
  * `buildPaymentWhere` (below) does NOT filter by church deletion state:
  * a soft-deleted church's payments remain part of the historical ledger
  * (see architecture.md § 8 "Church Soft Delete").
+ *
+ * Unit 27C: `PASTORATE_PASTOR` is scoped to `User.pastorate_id`. A
+ * misconfigured user (role=PASTORATE_PASTOR, pastorate_id=null) fails
+ * closed via `FAIL_CLOSED_ID` — the branch does NOT fall through to
+ * National scope.
  */
 export function buildChurchWhere(dbUser: User | null): Prisma.ChurchWhereInput {
   if (!dbUser) return { id: FAIL_CLOSED_ID }
@@ -23,11 +28,15 @@ export function buildChurchWhere(dbUser: User | null): Prisma.ChurchWhereInput {
     return { deleted_at: null }
   }
 
-  if (dbUser.role === 'REGIONAL_CHAIRMAN' || dbUser.role === 'REGIONAL_TREASURER') {
+  if (isRegionalLevel(dbUser.role)) {
     return { region_id: dbUser.region_id ?? FAIL_CLOSED_ID, deleted_at: null }
   }
 
-  if (dbUser.role === 'LOCAL_PASTOR' || dbUser.role === 'CHURCH_TREASURER') {
+  if (isPastorateLevel(dbUser.role)) {
+    return { pastorate_id: dbUser.pastorate_id ?? FAIL_CLOSED_ID, deleted_at: null }
+  }
+
+  if (isLocalLevel(dbUser.role)) {
     return { id: dbUser.church_id ?? FAIL_CLOSED_ID, deleted_at: null }
   }
 
@@ -46,17 +55,20 @@ export function buildPaymentWhere(
     return {}
   }
 
-  if (dbUser.role === 'REGIONAL_CHAIRMAN' || dbUser.role === 'REGIONAL_TREASURER') {
+  if (isRegionalLevel(dbUser.role)) {
     return { church: { region_id: dbUser.region_id ?? FAIL_CLOSED_ID } }
   }
 
-  if (dbUser.role === 'LOCAL_PASTOR' || dbUser.role === 'CHURCH_TREASURER') {
+  if (isPastorateLevel(dbUser.role)) {
+    return { church: { pastorate_id: dbUser.pastorate_id ?? FAIL_CLOSED_ID } }
+  }
+
+  if (isLocalLevel(dbUser.role)) {
     return { church_id: dbUser.church_id ?? FAIL_CLOSED_ID }
   }
 
   return { church_id: FAIL_CLOSED_ID }
 }
-
 
 /**
  * Applies role-based scoping to an already-sorted list of region scores.
@@ -71,10 +83,7 @@ export function scopeByRole<T extends { regionId: string }>(
 
   if (!dbUser) return []
   if (isNationalLevel(dbUser.role)) return ranked
-  if (
-    dbUser.role === 'REGIONAL_CHAIRMAN' ||
-    dbUser.role === 'REGIONAL_TREASURER'
-  ) {
+  if (isRegionalLevel(dbUser.role)) {
     return ranked.filter((r) => r.regionId === dbUser.region_id)
   }
   return []
