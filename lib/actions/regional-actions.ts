@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { getExpectedUpToDate, getCreditBalance, getPeriodStatus } from '@/lib/utils/financial'
 import { getCurrentDbUser } from '@/lib/auth/current-user'
 import { isRegionalLevel } from '@/lib/auth/roles'
+import { sendSms } from '@/lib/actions/sms-actions'
 
 export type RegionalChurchData = {
   id: string
@@ -54,6 +55,15 @@ export type RegionalStatsSuccess = {
 
 export type RegionalStatsError = { error: string }
 
+export type RegionalPastorateRow = {
+  id: string
+  name: string
+  pastor_name: string | null
+  pastor_phone: string | null
+  church_count: number
+  total_outstanding: number
+}
+
 export async function getRegionalStats(): Promise<RegionalStatsSuccess | RegionalStatsError> {
   try {
     const dbUser = await getCurrentDbUser()
@@ -66,11 +76,6 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
       where: { id: dbUser.region_id },
       include: { 
         churches: { 
-          // Unit 20.6a: soft-deleted churches are excluded from the Regional
-          // dashboard (church list, compliance denominators, totals,
-          // drill-downs, and — critically — the recipient set that flows
-          // into sendBulkReminders / SendReminderButton). Defunct churches
-          // remain in this list; "defunct" and "deleted" are distinct states.
           where: { deleted_at: null },
           include: { 
             payments: { include: { allocations: true } } 
@@ -103,9 +108,6 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
     let compliantChurches = 0
     let partialChurches = 0
     let overdueChurches = 0
-    // Unit 20.6.1: active church count excludes defunct churches, matching
-    // dashboard-actions.ts and scoring-actions.ts. Used as the compliance
-    // denominator below so defunct churches do not dilute the percentage.
     let activeChurchCount = 0
 
     const churchesData: RegionalChurchData[] = region.churches.map((church) => {
@@ -160,19 +162,10 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
 
       if (expectedAnnual === 0 && annualPaid === 0) annualStatus = 'N/A'
 
-      // Unit 20.6.1: overallStatus derived from the two buckets, not from
-      // combined totals. Matches scoring-actions.ts and dashboard-actions.ts.
-      // Previously used getPeriodStatus(churchTotalPaid, churchExpectedToday),
-      // which over-counted churches whose combined payments were enough but
-      // whose buckets were unbalanced (e.g., double-paid annual, overdue
-      // monthly). Strict Bucket Isolation applies to compliance classification.
       let overallStatus: 'Paid' | 'Partial' | 'Overdue' = 'Partial'
       if (annualStatus === 'Paid' && monthlyStatus === 'Paid') overallStatus = 'Paid'
       else if (annualStatus === 'Overdue' && monthlyStatus === 'Overdue') overallStatus = 'Overdue'
 
-      // Unit 20.6.1: defunct churches are excluded from compliance counters.
-      // Their past payments still contribute to the financial totals above;
-      // only the classification skips them, matching dashboard-actions.ts.
       if (!church.is_defunct) {
         activeChurchCount++
         if (overallStatus === 'Paid') compliantChurches++
@@ -213,9 +206,6 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
       }
     })
 
-    // Unit 20.6.1: denominator is active (non-defunct) churches, matching
-    // the numerator's universe. Previously divided by region.churches.length,
-    // which included defunct churches and diluted the percentage.
     const compliancePct = activeChurchCount > 0 ? (compliantChurches / activeChurchCount) * 100 : 0
     const thisMonthCollected = thisMonthCollectedAnnual + thisMonthCollectedMonthly
     const thisMonthCollectionPct = thisMonthExpected > 0 ? (thisMonthCollected / thisMonthExpected) * 100 : 0
@@ -233,5 +223,130 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
   } catch (error) {
     console.error('Failed to fetch regional stats:', error)
     return { error: 'Internal Server Error' }
+  }
+}
+
+/**
+ * Unit 27C — Regional Chairman → Pastorate Pastors view.
+ *
+ * Lists the pastorates in the current Regional user's region with the
+ * assigned PASTORATE_PASTOR (joined via User.pastorate_id), church count,
+ * and aggregate outstanding — fed by the same getExpectedUpToDate ledger math
+ * the Regional dashboard uses (Strict Bucket Isolation — amounts are the sum
+ * of the annual + monthly outstanding per church).
+ *
+ * Self-scoped: returns [] for any non-Regional caller.
+ */
+export async function getPastoratesForRegion(): Promise<RegionalPastorateRow[]> {
+  try {
+    const dbUser = await getCurrentDbUser()
+    if (!dbUser || !isRegionalLevel(dbUser.role) || !dbUser.region_id) return []
+
+    const pastorates = await prisma.pastorate.findMany({
+      where: { region_id: dbUser.region_id },
+      include: {
+        churches: {
+          where: { deleted_at: null },
+          include: { payments: { include: { allocations: true } } },
+        },
+      },
+      orderBy: { name: 'asc' },
+    })
+
+    if (pastorates.length === 0) return []
+
+    const pastorateIds = pastorates.map((p) => p.id)
+    const pastors = await prisma.user.findMany({
+      where: {
+        pastorate_id: { in: pastorateIds },
+        role: 'PASTORATE_PASTOR',
+        is_active: true,
+      },
+      select: { pastorate_id: true, first_name: true, last_name: true, phone: true },
+    })
+
+    const pastorByPastorate = new Map<string, (typeof pastors)[number]>()
+    for (const p of pastors) {
+      if (p.pastorate_id && !pastorByPastorate.has(p.pastorate_id)) {
+        pastorByPastorate.set(p.pastorate_id, p)
+      }
+    }
+
+    const today = new Date()
+    return pastorates.map((p) => {
+      let totalOutstanding = 0
+      for (const church of p.churches) {
+        let churchPaid = 0
+        for (const pay of church.payments) {
+          churchPaid += Number(pay.amount_paid)
+        }
+        const { totalExpected } = getExpectedUpToDate(church.created_at, today)
+        totalOutstanding += Math.max(0, totalExpected - churchPaid)
+      }
+      const pastor = pastorByPastorate.get(p.id)
+      const pastorName = pastor
+        ? [pastor.first_name, pastor.last_name].filter(Boolean).join(' ') || null
+        : null
+
+      return {
+        id: p.id,
+        name: p.name,
+        pastor_name: pastorName,
+        pastor_phone: pastor?.phone ?? null,
+        church_count: p.churches.length,
+        total_outstanding: totalOutstanding,
+      }
+    })
+  } catch (error) {
+    console.error('Failed to fetch pastorates for region:', error)
+    return []
+  }
+}
+
+/**
+ * Unit 27C — send an SMS reminder to a pastorate pastor.
+ *
+ * Region-scoped: refuses if the pastorate is not in the current Regional
+ * user's region. Also refuses if no active PASTORATE_PASTOR user (or phone)
+ * is found for the pastorate. Uses the direct `sendSms` call pattern (matches
+ * `sendChairmanReminder`), not the bulk helper.
+ */
+export async function sendPastorateReminder(
+  pastorateId: string,
+  message: string
+): Promise<{ success: true } | { error: string }> {
+  try {
+    const dbUser = await getCurrentDbUser()
+    if (!dbUser || !isRegionalLevel(dbUser.role) || !dbUser.region_id) {
+      return { error: 'Forbidden' }
+    }
+
+    const pastorate = await prisma.pastorate.findUnique({
+      where: { id: pastorateId },
+      select: { region_id: true, name: true },
+    })
+    if (!pastorate) return { error: 'Pastorate not found' }
+    if (pastorate.region_id !== dbUser.region_id) {
+      return { error: 'Forbidden' }
+    }
+
+    const pastor = await prisma.user.findFirst({
+      where: {
+        pastorate_id: pastorateId,
+        role: 'PASTORATE_PASTOR',
+        is_active: true,
+      },
+      select: { phone: true, first_name: true, last_name: true },
+    })
+    if (!pastor || !pastor.phone) {
+      return { error: 'No pastorate pastor with a phone number found' }
+    }
+
+    const result = await sendSms(pastor.phone, message, 'Reminder')
+    if (result.error) return { error: result.error }
+    return { success: true }
+  } catch (error) {
+    console.error('sendPastorateReminder failed:', error)
+    return { error: 'Failed to send reminder' }
   }
 }
