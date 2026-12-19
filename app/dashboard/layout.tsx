@@ -68,9 +68,10 @@ async function AuthenticatedLayout({ children }: { children: React.ReactNode }) 
         />
 
         <SidebarInset className="flex-1 min-w-0 flex flex-col h-svh overflow-hidden">
-          <SiteHeader 
-            role={role} 
-            hasChurchAssignment={!!dbUser?.church_id} 
+          <SiteHeader
+            role={role}
+            hasChurchAssignment={!!dbUser?.church_id}
+            hasPastorateAssignment={!!dbUser?.pastorate_id}
           />
 
           <main
