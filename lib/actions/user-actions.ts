@@ -26,6 +26,7 @@ export type UserProfile = {
   id: string
   email: string
   role: Role
+  title: string | null
   first_name: string | null
   last_name: string | null
   phone: string | null
@@ -105,6 +106,7 @@ export async function getCurrentUserProfile(): Promise<UserProfile | null> {
     id: dbUser.id,
     email: dbUser.email,
     role: dbUser.role,
+    title: dbUser.title,
     first_name: dbUser.first_name,
     last_name: dbUser.last_name,
     phone: dbUser.phone,
@@ -116,6 +118,7 @@ export async function getCurrentUserProfile(): Promise<UserProfile | null> {
 }
 
 const ProfileSchema = z.object({
+  title: z.string().trim().max(40).transform(v => v === '' ? null : v),
   first_name: z.string().trim().max(80).transform(v => v === '' ? null : v),
   last_name: z.string().trim().max(80).transform(v => v === '' ? null : v),
   phone: z.string().trim().max(20).transform(v => v === '' ? null : v),
@@ -130,6 +133,7 @@ export async function updateUserProfile(formData: FormData) {
     if (!beforeUser) return { error: 'User not found' }
 
     const raw = {
+      title: formData.get('title') ?? '',
       first_name: formData.get('first_name') ?? '',
       last_name: formData.get('last_name') ?? '',
       phone: formData.get('phone') ?? '',
@@ -147,7 +151,9 @@ export async function updateUserProfile(formData: FormData) {
     })
 
     // Audit identity fields only. bio is cosmetic and deliberately not audited.
+    // title is an identity field (church honorific) — audited alongside name/phone.
     const identityChanged =
+      beforeUser.title !== parsed.data.title ||
       beforeUser.first_name !== parsed.data.first_name ||
       beforeUser.last_name !== parsed.data.last_name ||
       beforeUser.phone !== parsed.data.phone
@@ -158,11 +164,13 @@ export async function updateUserProfile(formData: FormData) {
         entity: 'User',
         entityId: beforeUser.id,
         beforeData: {
+          title: beforeUser.title,
           first_name: beforeUser.first_name,
           last_name: beforeUser.last_name,
           phone: beforeUser.phone,
         },
         afterData: {
+          title: parsed.data.title,
           first_name: parsed.data.first_name,
           last_name: parsed.data.last_name,
           phone: parsed.data.phone,
@@ -266,6 +274,7 @@ export async function preProvisionUser(formData: FormData) {
 
     const email = formData.get('email') as string
     const role = formData.get('role') as Role
+    const title = (formData.get('title') as string) || undefined
     const regionId = (formData.get('region_id') as string) || undefined
     const churchId = (formData.get('church_id') as string) || undefined
     const pastorateId = (formData.get('pastorate_id') as string) || undefined
@@ -284,6 +293,7 @@ export async function preProvisionUser(formData: FormData) {
       data: {
         email: email,
         role: role,
+        title: title || null,
         region_id: regionId || null,
         church_id: churchId || null,
         pastorate_id: pastorateId || null,
@@ -297,7 +307,7 @@ export async function preProvisionUser(formData: FormData) {
       entity: 'User',
       entityId: newUser.id,
       beforeData: null,
-      afterData: { email, role, regionId, churchId, pastorateId },
+      afterData: { email, role, title: title || null, regionId, churchId, pastorateId },
     })
 
     revalidatePath('/dashboard/users')

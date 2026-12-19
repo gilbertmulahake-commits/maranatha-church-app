@@ -10,10 +10,21 @@ import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
 import { updateUserProfile, uploadProfilePhoto, type UserProfile } from '@/lib/actions/user-actions'
 
+// Church honorifics (Unit 27B.2). Free-text is allowed — the datalist only
+// suggests, so combinations like "Bishop Dr." or "Rev. Canon" work.
+// NOTE: identical list also appears in pre-provision-user-dialog.tsx (Step 6).
+// Extract to a shared constant when a third consumer appears (3+ threshold).
+const TITLE_SUGGESTIONS = [
+  'Pastor', 'Rev.', 'Reverend', 'Bishop', 'Apostle', 'Elder', 'Evangelist',
+  'Deacon', 'Deaconess', 'Canon', 'Overseer', 'Chairman', 'Chairlady',
+  'Dr.', 'Prof.', 'Engr.', 'Hon.', 'Mr.', 'Mrs.', 'Ms.',
+]
+
 export function PersonalInfoForm({ profile }: { profile: UserProfile }) {
   const router = useRouter()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  const [title, setTitle] = useState(profile.title ?? '')
   const [firstName, setFirstName] = useState(profile.first_name ?? '')
   const [lastName, setLastName] = useState(profile.last_name ?? '')
   const [phone, setPhone] = useState(profile.phone ?? '')
@@ -26,6 +37,7 @@ export function PersonalInfoForm({ profile }: { profile: UserProfile }) {
   const [uploadingPhoto, setUploadingPhoto] = useState(false)
 
   const isDirty =
+    title !== (profile.title ?? '') ||
     firstName !== (profile.first_name ?? '') ||
     lastName !== (profile.last_name ?? '') ||
     phone !== (profile.phone ?? '') ||
@@ -109,6 +121,7 @@ export function PersonalInfoForm({ profile }: { profile: UserProfile }) {
     setSaving(true)
     try {
       const fd = new FormData()
+      fd.append('title', title)
       fd.append('first_name', firstName)
       fd.append('last_name', lastName)
       fd.append('phone', phone)
@@ -200,7 +213,26 @@ export function PersonalInfoForm({ profile }: { profile: UserProfile }) {
 
         {/* Personal Info Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 @[600px]:grid-cols-2 gap-md">
+          <div className="grid grid-cols-1 @[600px]:grid-cols-3 gap-md">
+            <div>
+              <label htmlFor="title" className="block text-paragraph-small font-medium text-foreground mb-xs">
+                Title
+              </label>
+              <Input
+                id="title"
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. Rev. Dr."
+                className="h-9"
+                list="title-suggestions"
+              />
+              <datalist id="title-suggestions">
+                {TITLE_SUGGESTIONS.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
+            </div>
             <div>
               <label htmlFor="first-name" className="block text-paragraph-small font-medium text-foreground mb-xs">
                 First Name

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useId } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, UserPlus } from 'lucide-react'
@@ -16,6 +16,16 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 
+// Church honorifics (Unit 27B.2). Free-text allowed — the datalist only
+// suggests, so combinations like "Bishop Dr." or "Rev. Canon" work.
+// NOTE: duplicated in components/settings/personal-info-form.tsx (2 consumers,
+// below the 3+ extraction threshold per code-standards Component Reuse).
+const TITLE_SUGGESTIONS = [
+  'Pastor', 'Rev.', 'Reverend', 'Bishop', 'Apostle', 'Elder', 'Evangelist',
+  'Deacon', 'Deaconess', 'Canon', 'Overseer', 'Chairman', 'Chairlady',
+  'Dr.', 'Prof.', 'Engr.', 'Hon.', 'Mr.', 'Mrs.', 'Ms.',
+]
+
 export function PreProvisionUserDialog({ 
   regions, 
   churches,
@@ -29,6 +39,7 @@ export function PreProvisionUserDialog({
   const [loading, setLoading] = useState(false)
   const [role, setRole] = useState('CHURCH_TREASURER')
   const router = useRouter()
+  const titleDatalistId = useId()
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -71,8 +82,25 @@ export function PreProvisionUserDialog({
 
         <form onSubmit={handleSubmit} className="space-y-4 pt-4">
           <div>
+            <label htmlFor="pre-provision-title" className="block text-paragraph-small font-medium text-foreground mb-xs">Title</label>
+            <Input
+              id="pre-provision-title"
+              name="title"
+              type="text"
+              placeholder="e.g. Rev. Dr."
+              className="h-9"
+              list={titleDatalistId}
+            />
+            <datalist id={titleDatalistId}>
+              {TITLE_SUGGESTIONS.map((t) => (
+                <option key={t} value={t} />
+              ))}
+            </datalist>
+          </div>
+
+          <div>
             <label className="block text-paragraph-small font-medium text-foreground mb-xs">Email Address</label>
-            <Input name="email" type="email" required placeholder="name@maranatha.org" className="h-9" />
+            <Input name="email" type="email" required placeholder="name@maranathafaithassemblies-ke.org" className="h-9" />
           </div>
 
           <div>
@@ -91,7 +119,7 @@ export function PreProvisionUserDialog({
               <option value="OPERATIONS_ADMIN">Operations Admin</option>
               <option value="REGIONAL_CHAIRMAN">Regional Chairman</option>
               <option value="REGIONAL_TREASURER">Regional Treasurer</option>
-              <option value="PASTORATE_PASTOR">Pastorate Pastor</option>
+              <option value="PASTORATE_PASTOR" disabled>Pastorate Pastor (Pending activation — Unit 27C)</option>
               <option value="LOCAL_PASTOR">Local Pastor</option>
               <option value="CHURCH_TREASURER">Church Treasurer</option>
             </select>

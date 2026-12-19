@@ -53,9 +53,7 @@ export function ProfileCard({ profile }: { profile: UserProfile }) {
           </div>
           <div>
             <p className="text-paragraph font-bold text-foreground">
-              {profile.first_name || profile.last_name 
-                ? `${profile.first_name || ''} ${profile.last_name || ''}`.trim() 
-                : 'User'}
+              {[profile.title, profile.first_name, profile.last_name].filter(Boolean).join(' ') || 'User'}
             </p>
             <p className="text-xs text-muted-foreground">{formatRole(profile.role)}</p>
           </div>
