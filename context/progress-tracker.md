@@ -10,8 +10,7 @@ Post-MVP — Phase 4 (Post-Deployment Enhancements).
 - **Unit 18.2.1 (Instrument Timeliness / Accuracy / Engagement score axes)** — **DEFERRED** pending client clarification (see `## Open Questions`).
 - **Unit 19c (STK Push adapters)** and **19d (go-live)** remain **BLOCKED** on sandbox credentials and bank Go-Live approvals.
 - **Unit 20.6b (Phase B — request workflow + approval queue)** — ✅ **COMPLETE + MERGED** (PR #62, `60b82fd`). Gate clean (`tsc`, `lint`, `build` 30/30). Unit 20.6 fully closed on `main`. See `## Completed` and `## Session Notes`.
-- **Current work:** Unit 23.5 (System Configuration) — ✅ COMPLETE, ready for PR. Gate 32/32. → Unit 23.6 (Profile Photo Upload via Supabase Storage — deferred from 23). → 21/22 (Bank Sandbox, blocked) → polish.
-- **Current work:** Unit 27B.2 (Broadcast Email & CRM) — ✅ **QA GREEN** (Tier 1 + Tier 2, 2026-12-19). Branch `feat/27b2-broadcast-crm` — ready to merge. **Next: Unit 27C (Pastorate Activation)** — immediate next unit per client decision 2026-12-18. → 27B.2.1 (deferred, Finance Admin approval workflow) → 21/22 (Bank Sandbox, blocked) → polish.
+- **Current work:** Unit 27B.2 (Broadcast Email & CRM) — ✅ **COMPLETE + MERGED** (PR #73, `01ee50e`, 2026-12-19). QA Tier 1 + Tier 2 green. **Next: Unit 27C (Pastorate Activation)** — immediate next unit per client decision 2026-12-18. → 27B.2.1 (deferred, Finance Admin approval workflow) → 21/22 (Bank Sandbox, blocked) → polish.
 
 ## Completed
 - **Unit 01: Database Initialization** — Supabase + Prisma ORM (`@prisma/prisma7`). Schema: `Region`, `Church`, `Payment`, `RegionalScore`.
@@ -443,8 +442,8 @@ Update this table whenever a measurement changes — it is the living record of 
 "scales" means for this system right now.
 
 ## Session Notes
-- **Current Branch:** `main` at `a5ef505` (PR #65 Unit 19c.1 Ledger Writer merged).
-- **Migration Head:** `20261123010107_add_church_deletion_request` (advanced from `20261121145153_add_church_soft_delete` in B1 commit `7d2fc87`). **Production deploy status:** applied via Vercel auto-`migrate deploy` on merge of PR #62 (`60b82fd`). Verified post-merge: 13 migrations, up to date.
+- **Current Branch:** `main` at `01ee50e` (PR #73 Unit 27B.2 Broadcast Email & CRM merged).
+- **Migration Head:** `20261217191702_add_broadcast_crm_and_titles` (advanced from `20261212013754_add_notification_outbox`). Local verified this session: 17 migrations, up to date. Production: applied during 27B.2 QA (QA ran against the production Supabase project); verify with `npx prisma7 migrate status` against production if uncertain.
 - **Production Backfill:** `UPDATE "Payment" SET source='Webhook' WHERE source IS NULL;` has been applied successfully to production (verified 18 Webhook, 2 Manual).
 - **AGENTS.md:** Updated to reflect 4 mandatory spec sections (Goal, Design, Implementation (including Dependencies), Verification) and standardized filename `project-overview.md`.
 - **`@@index([payment_date])` on `Payment`:** Promoted from "deferred pre-launch" to **Unit 18.2-pre**. The old rationale ("not needed for 11 churches") is stale at 1,600+ churches and growing. Reports filter `Payment.payment_date` continuously — a missing index is a live table scan on an unbounded table. Implemented and merged (PR #51); see `## Completed`.
