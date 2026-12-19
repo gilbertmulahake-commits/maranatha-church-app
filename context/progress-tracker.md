@@ -10,7 +10,7 @@ Post-MVP — Phase 4 (Post-Deployment Enhancements).
 - **Unit 18.2.1 (Instrument Timeliness / Accuracy / Engagement score axes)** — **DEFERRED** pending client clarification (see `## Open Questions`).
 - **Unit 19c (STK Push adapters)** and **19d (go-live)** remain **BLOCKED** on sandbox credentials and bank Go-Live approvals.
 - **Unit 20.6b (Phase B — request workflow + approval queue)** — ✅ **COMPLETE + MERGED** (PR #62, `60b82fd`). Gate clean (`tsc`, `lint`, `build` 30/30). Unit 20.6 fully closed on `main`. See `## Completed` and `## Session Notes`.
-- **Current work:** Unit 27B.2 (Broadcast Email & CRM) — ✅ **COMPLETE + MERGED** (PR #73, `01ee50e`, 2026-12-19). QA Tier 1 + Tier 2 green. **Next: Unit 27C (Pastorate Activation)** — immediate next unit per client decision 2026-12-18. → 27B.2.1 (deferred, Finance Admin approval workflow) → 21/22 (Bank Sandbox, blocked) → polish.
+- **Current work:** Unit 27C (Pastorate Activation) — **IN PROGRESS** (started 2026-12-19). Spec at `context/specs/27c-pastorate-activation.md` (amended 2026-12-19 per pre-flight reads). **Step 1: role predicate + SenderRole union + report-scope.** → 27B.2.1 (deferred, Finance Admin approval workflow) → 21/22 (Bank Sandbox, blocked) → polish.
 
 ## Completed
 - **Unit 01: Database Initialization** — Supabase + Prisma ORM (`@prisma/prisma7`). Schema: `Region`, `Church`, `Payment`, `RegionalScore`.
