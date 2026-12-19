@@ -74,7 +74,7 @@ export async function POST(request: Request) {
     // transient cases. Anything else is treated as a data issue — already
     // logged, no retry needed.
     const code = (err as { code?: string }).code
-    if (code === 'P1001' || code === 'P1017') {
+    if (code === 'P1001' || code === 'P1017' || code === 'P2024') {
       return NextResponse.json(
         { error: 'Database temporarily unavailable — retry' },
         { status: 500 }
