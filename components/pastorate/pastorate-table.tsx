@@ -83,11 +83,14 @@ export function PastorateTable({
   const [isBulkSending, setIsBulkSending] = useState(false)
   const [pendingAction, setPendingAction] = useState<{ type: 'print' | 'export', format?: 'csv' | 'excel' | 'pdf' } | null>(null)
 
-  const mapToChurchRow = (church: PastorateChurchData): ChurchRow => ({
+    const mapToChurchRow = (church: PastorateChurchData): ChurchRow => ({
     id: church.id,
     church_code: church.church_code,
     church_name: church.church_name,
+    region_id: church.region_id,
     region: { name: pastorateName },
+    pastorate_id: church.pastorate_id,
+    pastorate_name: church.pastorate_name,
     pastor_name: church.pastor_name,
     pastor_phone: church.pastor_phone,
     treasurer_name: church.treasurer_name,
@@ -107,8 +110,8 @@ export function PastorateTable({
     const sortableItems = [...churches]
     if (sortConfig !== null) {
       sortableItems.sort((a, b) => {
-        const aValue = a[sortConfig.key]
-        const bValue = b[sortConfig.key]
+        const aValue = a[sortConfig.key] || ''
+        const bValue = b[sortConfig.key] || ''
         if (aValue < bValue) return sortConfig.direction === 'asc' ? -1 : 1
         if (aValue > bValue) return sortConfig.direction === 'asc' ? 1 : -1
         return 0

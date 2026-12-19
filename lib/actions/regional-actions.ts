@@ -10,12 +10,15 @@ export type RegionalChurchData = {
   id: string
   church_code: string
   church_name: string
+  region_id: string
+  pastorate_id: string | null
+  pastorate_name: string | null
   pastor_name: string
   pastor_phone: string
   treasurer_name: string
   contact_phone: string
   status: 'Paid' | 'Partial' | 'Overdue'
-  is_defunct: boolean // Unit 20.6.1 - defunct churches shown with badge, excluded from compliance counters
+  is_defunct: boolean
   annualStatus: 'Paid' | 'Partial' | 'Overdue' | 'N/A'
   monthlyStatus: 'Paid' | 'Partial' | 'Overdue'
   amountPaid: number
@@ -40,7 +43,7 @@ export type RegionalStatsSuccess = {
   outstanding: number
   outstandingAnnual: number
   outstandingMonthly: number
-  
+
   thisMonthCollectedAnnual: number
   thisMonthCollectedMonthly: number
   thisMonthExpected: number
@@ -74,13 +77,14 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
 
     const region = await prisma.region.findUnique({
       where: { id: dbUser.region_id },
-      include: { 
-        churches: { 
+      include: {
+        churches: {
           where: { deleted_at: null },
-          include: { 
-            payments: { include: { allocations: true } } 
-          } 
-        } 
+          include: {
+            pastorate: { select: { name: true } },
+            payments: { include: { allocations: true } },
+          },
+        },
       },
     })
 
@@ -186,6 +190,9 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
         id: church.id,
         church_code: church.church_code,
         church_name: church.church_name,
+        region_id: church.region_id,
+        pastorate_id: church.pastorate_id,
+        pastorate_name: church.pastorate?.name ?? null,
         pastor_name: church.pastor_name,
         pastor_phone: church.pastor_phone,
         treasurer_name: church.treasurer_name,
@@ -196,7 +203,6 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
         monthlyStatus,
         amountPaid: churchTotalPaid,
         outstanding: Math.max(0, churchExpectedToday - churchTotalPaid),
-        creditBalance: getCreditBalance(churchTotalPaid, churchExpectedToday),
         annualCredit: Math.max(0, annualPaid - expectedAnnual),
         monthlyCredit: Math.max(0, monthlyPaid - expectedMonthly),
         annualPaid,
@@ -226,17 +232,6 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
   }
 }
 
-/**
- * Unit 27C — Regional Chairman → Pastorate Pastors view.
- *
- * Lists the pastorates in the current Regional user's region with the
- * assigned PASTORATE_PASTOR (joined via User.pastorate_id), church count,
- * and aggregate outstanding — fed by the same getExpectedUpToDate ledger math
- * the Regional dashboard uses (Strict Bucket Isolation — amounts are the sum
- * of the annual + monthly outstanding per church).
- *
- * Self-scoped: returns [] for any non-Regional caller.
- */
 export async function getPastoratesForRegion(): Promise<RegionalPastorateRow[]> {
   try {
     const dbUser = await getCurrentDbUser()
@@ -303,14 +298,6 @@ export async function getPastoratesForRegion(): Promise<RegionalPastorateRow[]> 
   }
 }
 
-/**
- * Unit 27C — send an SMS reminder to a pastorate pastor.
- *
- * Region-scoped: refuses if the pastorate is not in the current Regional
- * user's region. Also refuses if no active PASTORATE_PASTOR user (or phone)
- * is found for the pastorate. Uses the direct `sendSms` call pattern (matches
- * `sendChairmanReminder`), not the bulk helper.
- */
 export async function sendPastorateReminder(
   pastorateId: string,
   message: string

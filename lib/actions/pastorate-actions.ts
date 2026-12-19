@@ -13,6 +13,9 @@ export type PastorateChurchData = {
   id: string
   church_code: string
   church_name: string
+  region_id: string
+  pastorate_id: string | null
+  pastorate_name: string | null
   pastor_name: string
   pastor_phone: string
   treasurer_name: string
@@ -180,6 +183,9 @@ export async function getPastorateStats(): Promise<PastorateStatsSuccess | Pasto
         id: church.id,
         church_code: church.church_code,
         church_name: church.church_name,
+        region_id: church.region_id,
+        pastorate_id: church.pastorate_id,
+        pastorate_name: pastorate.name,
         pastor_name: church.pastor_name,
         pastor_phone: church.pastor_phone,
         treasurer_name: church.treasurer_name,
@@ -220,8 +226,30 @@ export async function getPastorateStats(): Promise<PastorateStatsSuccess | Pasto
   }
 }
 
+/**
+ * Unit 27C — list pastorates for a region (id + name only).
+ * Used by the create-church and edit-church dialog pastorate dropdowns.
+ * Mirrors the getRegions() convention — no guard, returns [] on error.
+ */
+export async function getPastoratesByRegion(
+  regionId: string
+): Promise<{ id: string; name: string }[]> {
+  try {
+    if (!regionId) return []
+    const pastorates = await prisma.pastorate.findMany({
+      where: { region_id: regionId },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    })
+    return pastorates
+  } catch (error) {
+    console.error('Failed to fetch pastorates by region:', error)
+    return []
+  }
+}
+
 // ============================================================================
-// Unit 27C — National pastorate management (create / update)
+// National pastorate management (create / update) — unchanged from Step 9
 // ============================================================================
 
 function isForbidden(error: unknown): boolean {
