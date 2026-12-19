@@ -174,7 +174,7 @@ No table should ever be rendered without the `<TableToolbar>` component.
 ```
 
 ### 6.3 Standard Table Elements
-- **Checkboxes:** **EVERY** table must have a `<Checkbox>` column as the first column.
+- **Server-Component table exception:** when a table is a Server Component per spec (e.g. `/dashboard/communications` campaign history, `/dashboard/church-deletion-requests` approval queue), `<TableToolbar>` cannot receive a search callback — use a plain header row (title + count + action button). Both tables omit the checkbox column. Only for spec-mandated Server Component tables.
 - **Exports:** Every table must use the custom `<ExportDropdown>` component (providing CSV, Excel, and PDF options).
 - **Print Button:** All tables use `<PrintButton>` from `components/ui/print-button.tsx`. It is icon-only below `lg`, accepts an optional `children` prop for non-default labels (e.g., `<PrintButton onClick={handlePrint}>Print Receipt</PrintButton>`), and defaults to "Print" when no children are provided.
 - **Export Interceptor:** When a user clicks a global Print/Export button in the toolbar while rows are selected, a `<ExportConfirmDialog>` must intercept and ask for confirmation (Export All vs Export Selected). Direct bulk exports bypass the prompt.
@@ -231,7 +231,7 @@ We strictly use shadcn/ui (Base UI variant).
 - **Layout:** Vertically stacked with `space-y-4`.
 - **Labels:** `text-paragraph-small font-medium text-foreground`.
 - **Inputs:** shadcn `<Input>`, `<Select>`, `<Textarea>` with `bg-card border-border h-9`.
-- **Validation:** Errors directly below the input using `text-paragraph-small text-destructive`.
+- **Free-text suggestions (`<datalist>`):** for honorifics / known-value lists where free-text combining matters (e.g. `Rev. Dr.`, `Bishop Dr.`), use `<Input list="…">` + a `<datalist>` of `<option value="…" />`. Browser-native (not stylable). Use `useId()` for the datalist id when the component may be mounted more than once. Precedent: Title field on Profile Settings + Pre-Provision dialog (Unit 27B.2).
 
 ### Feedback (Toasts)
 We use `Sonner` for all user feedback. Never use `alert()`.
