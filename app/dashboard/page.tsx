@@ -1,13 +1,20 @@
 import { connection } from 'next/server'
 import { redirect } from 'next/navigation'
 import { Suspense } from 'react'
+import { AlertCircle } from 'lucide-react'
 import { getDashboardStats } from '@/lib/actions/dashboard-actions'
 import { getRegionalScores } from '@/lib/actions/scoring-actions'
 import { Skeleton } from '@/components/ui/skeleton'
 import { KpiGrid } from '@/components/ui/kpi-grid'
 import { DashboardView } from '@/components/dashboard/dashboard-view'
 import { getCurrentDbUser } from '@/lib/auth/current-user'
-import { isRegionalLevel, isLocalLevel, isFinanceAdmin, isNationalTreasurer } from '@/lib/auth/roles'
+import {
+  isRegionalLevel,
+  isPastorateLevel,
+  isLocalLevel,
+  isFinanceAdmin,
+  isNationalTreasurer,
+} from '@/lib/auth/roles'
 
 async function DashboardContent() {
   await connection()
@@ -16,6 +23,22 @@ async function DashboardContent() {
 
   if (isRegionalLevel(dbUser?.role)) {
     redirect('/dashboard/regional')
+  }
+  if (isPastorateLevel(dbUser?.role)) {
+    if (!dbUser?.pastorate_id) {
+      return (
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <div className="rounded-full bg-destructive/10 p-4 mb-4">
+            <AlertCircle className="h-8 w-8 text-destructive" />
+          </div>
+          <p className="text-heading-4 font-bold text-foreground">Access Error</p>
+          <p className="text-paragraph-small text-muted-foreground mt-1">
+            No pastorate assigned. Contact National HQ.
+          </p>
+        </div>
+      )
+    }
+    redirect('/dashboard/pastorate')
   }
   if (isLocalLevel(dbUser?.role)) {
     redirect('/dashboard/local')
