@@ -63,8 +63,23 @@ export async function POST(request: Request) {
       await handleComplaint(payload.Email ?? payload.Recipient, payload.ID)
     }
   } catch (err) {
-    // Log but return 200 — a retry won't fix a data issue.
+    // Log the error.
     console.error('Postmark webhook processing error:', err)
+
+    // Distinguish transient infrastructure errors from data-level no-ops:
+    //   - DB unreachable / connection timeout → 500 → Postmark retries (30 min)
+    //   - Any other processing error          → 200 → ack-and-move-on (retry won't help)
+    //
+    // Prisma P1001 (can't reach) and P1017 (connection closed) are the
+    // transient cases. Anything else is treated as a data issue — already
+    // logged, no retry needed.
+    const code = (err as { code?: string }).code
+    if (code === 'P1001' || code === 'P1017') {
+      return NextResponse.json(
+        { error: 'Database temporarily unavailable — retry' },
+        { status: 500 }
+      )
+    }
   }
 
   return NextResponse.json({ ok: true })
