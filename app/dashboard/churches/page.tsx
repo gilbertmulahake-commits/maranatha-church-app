@@ -1,10 +1,13 @@
 import { Suspense } from 'react'
 import { connection } from 'next/server'
+import { redirect } from 'next/navigation'
 import { getChurches, getChurchStats } from '@/lib/actions/church-actions'
 import { CreateChurchDialog } from '@/components/churches/create-church-dialog'
 import { ChurchDashboard } from '@/components/churches/church-dashboard'
 import { Skeleton } from '@/components/ui/skeleton'
 import { KpiGrid } from '@/components/ui/kpi-grid'
+import { getCurrentDbUser } from '@/lib/auth/current-user'
+import { isNationalLevel, isRegionalLevel, isPastorateLevel } from '@/lib/auth/roles'
 
 async function ChurchesContent({
   searchParams,
@@ -12,6 +15,18 @@ async function ChurchesContent({
   searchParams: Promise<{ region?: string; status?: string }>
 }) {
   await connection()
+
+  // 27C QA catch — National-tier surface ("National Registry"). Previously
+  // ungated: any authenticated role typing the URL saw all churches — a
+  // live Invariant 2 leak for PASTORATE_PASTOR (and Regional / Local).
+  const dbUser = await getCurrentDbUser()
+  if (!dbUser) redirect('/login')
+  if (!isNationalLevel(dbUser.role)) {
+    if (isRegionalLevel(dbUser.role)) redirect('/dashboard/regional')
+    if (isPastorateLevel(dbUser.role)) redirect('/dashboard/pastorate')
+    redirect('/dashboard/local')
+  }
+
   const params = await searchParams
 
   const [churches, nationalStats] = await Promise.all([

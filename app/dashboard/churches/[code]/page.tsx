@@ -9,6 +9,8 @@ import { ChurchProfileClient } from '@/components/churches/church-profile-client
 import { getPeriodStatus, getCreditPosition } from '@/lib/utils/financial'
 import { KpiGrid } from '@/components/ui/kpi-grid'
 import { AlertTriangle } from 'lucide-react'
+import { getCurrentDbUser } from '@/lib/auth/current-user'
+import { buildChurchWhere } from '@/lib/utils/report-scope'
 
 // Unit 20.6b — church detail pending-deletion banner
 function formatDaysAgo(days: number): string {
@@ -21,8 +23,19 @@ async function ChurchProfileContent({ params }: { params: Promise<{ code: string
   await connection()
   const resolvedParams = await params
 
-  const church = await prisma.church.findUnique({
-    where: { church_code: resolvedParams.code },
+  // 27C QA catch — the page used an unscoped findUnique({ where: { church_code } })
+  // so ANY authenticated role could open any church's detail + payment history.
+  // Scope via buildChurchWhere(dbUser) — National → all (deleted_at null);
+  // Regional → own region; Pastorate → own pastorate; Local → own church.
+  // Out-of-scope church → null → notFound().
+  const dbUser = await getCurrentDbUser()
+  if (!dbUser) return notFound()
+
+  const church = await prisma.church.findFirst({
+    where: {
+      church_code: resolvedParams.code,
+      ...buildChurchWhere(dbUser),
+    },
     include: {
       region: true,
       payments: {
@@ -46,10 +59,9 @@ async function ChurchProfileContent({ params }: { params: Promise<{ code: string
   })
 
  // Unit 20.6a: a soft-deleted church's detail page 404s. The row still
-  // exists (financial trail preserved), but it is not an active entity —
-  // same treatment as a missing code. Phase B adds a "pending deletion
-  // request" banner above this for active churches with an in-flight
-  // request; that banner sits on the not-deleted path.
+  // exists (financial trail preserved), but it is not an active entity — the
+  // same treatment as a missing code. buildChurchWhere also filters deleted_at
+  // null — the explicit check below stays as belt-and-suspenders.
   if (!church || church.deleted_at) return notFound()
 
   const now = new Date()

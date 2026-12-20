@@ -1,16 +1,31 @@
 import { Suspense } from 'react'
 import { connection } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { getSingleRegionStats } from '@/lib/actions/region-actions'
 import { RegionalDashboardClient } from '@/components/regional/regional-dashboard-client'
 import { PastoratesList } from '@/components/pastorates/pastorates-list'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EntityBackButton } from '@/components/shared/entity-back-button'
 import { KpiGrid } from '@/components/ui/kpi-grid'
+import { getCurrentDbUser } from '@/lib/auth/current-user'
+import { isNationalLevel, isRegionalLevel, isPastorateLevel } from '@/lib/auth/roles'
 
 async function RegionDetailContent({ params }: { params: Promise<{ slug: string }> }) {
   await connection()
+
+  // 27C QA catch — National-tier surface ("Viewed as National HQ"). Previously
+  // ungated: PASTORATE_PASTOR typing /dashboard/regions/northern rendered the
+  // National HQ view — 5 churches (incl. CH005/6/7 outside their pastorate),
+  // full-system KPIs, and the pastorate section with pastor phone numbers.
+  // Gate to National-only; other tiers redirect to their own dashboard.
+  const dbUser = await getCurrentDbUser()
+  if (!dbUser) redirect('/login')
+  if (!isNationalLevel(dbUser.role)) {
+    if (isRegionalLevel(dbUser.role)) redirect('/dashboard/regional')
+    if (isPastorateLevel(dbUser.role)) redirect('/dashboard/pastorate')
+    redirect('/dashboard/local')
+  }
 
   const resolvedParams = await params
 

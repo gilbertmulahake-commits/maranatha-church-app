@@ -2,7 +2,7 @@
 
 import { prisma } from '@/lib/prisma'
 import { getCurrentDbUser } from '@/lib/auth/current-user'
-import { isRegionalLevel } from '@/lib/auth/roles'
+import { buildPaymentWhere } from '@/lib/utils/report-scope'
 
 export type PaymentRow = {
   id: string
@@ -54,13 +54,13 @@ export async function getPayments(): Promise<{
     const dbUser = await getCurrentDbUser()
     if (!dbUser) return emptyState
 
-    // 1. Enforce Regional Isolation (Invariant 2 — fail closed on null dbUser)
-    let whereClause = {}
-    if (isRegionalLevel(dbUser.role)) {
-      whereClause = {
-        church: { region_id: dbUser.region_id }
-      }
-    }
+    // 1. Role-based isolation (Invariant 2) — single source of truth via
+    // buildPaymentWhere. National → no filter; Regional → church.region_id;
+    // Local → church_id; Pastorate → church.pastorate_id (with FAIL_CLOSED_ID
+    // fallback when the FK is null). Replaces the pre-27C inline isRegionalLevel
+    // check that had no branch for PASTORATE_PASTOR (or LOCAL) — those roles
+    // fell through to whereClause = {} and saw every payment in the system.
+    const whereClause = buildPaymentWhere(dbUser)
 
     const payments = await prisma.payment.findMany({
       where: whereClause,

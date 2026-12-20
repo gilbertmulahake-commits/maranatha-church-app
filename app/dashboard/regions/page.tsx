@@ -1,14 +1,26 @@
 import { Suspense } from 'react'
 import { connection } from 'next/server'
+import { redirect } from 'next/navigation'
 import { getRegionsWithStats, getRegionStats } from '@/lib/actions/region-actions'
 import { CreateRegionDialog } from '@/components/regions/create-region-dialog'
 import { RegionDashboard } from '@/components/regions/region-dashboard'
 import { Skeleton } from '@/components/ui/skeleton'
-
 import { KpiGrid } from '@/components/ui/kpi-grid'
+import { getCurrentDbUser } from '@/lib/auth/current-user'
+import { isNationalLevel, isRegionalLevel, isPastorateLevel } from '@/lib/auth/roles'
 
 async function RegionsContent() {
   await connection()
+
+  // 27C QA catch — National-tier surface ("Portfolio View"). Previously
+  // ungated → PASTORATE_PASTOR saw all 4 regions + full-system totals.
+  const dbUser = await getCurrentDbUser()
+  if (!dbUser) redirect('/login')
+  if (!isNationalLevel(dbUser.role)) {
+    if (isRegionalLevel(dbUser.role)) redirect('/dashboard/regional')
+    if (isPastorateLevel(dbUser.role)) redirect('/dashboard/pastorate')
+    redirect('/dashboard/local')
+  }
 
   const [regions, stats] = await Promise.all([
     getRegionsWithStats(),
