@@ -1,7 +1,7 @@
 'use server'
 
 import { prisma } from '@/lib/prisma'
-import { getExpectedUpToDate, getCreditBalance, getPeriodStatus } from '@/lib/utils/financial'
+import { getExpectedUpToDate, getPeriodStatus } from '@/lib/utils/financial'
 import { getCurrentDbUser } from '@/lib/auth/current-user'
 import { isRegionalLevel } from '@/lib/auth/roles'
 import { sendSms } from '@/lib/actions/sms-actions'
