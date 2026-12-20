@@ -3,37 +3,74 @@ import { connection } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { notFound } from 'next/navigation'
 import { getSingleRegionStats } from '@/lib/actions/region-actions'
-// IMPORT the exact client component used on the Chairman's main dashboard
 import { RegionalDashboardClient } from '@/components/regional/regional-dashboard-client'
+import { PastoratesList } from '@/components/pastorates/pastorates-list'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EntityBackButton } from '@/components/shared/entity-back-button'
-
 import { KpiGrid } from '@/components/ui/kpi-grid'
 
 async function RegionDetailContent({ params }: { params: Promise<{ slug: string }> }) {
   await connection()
 
   const resolvedParams = await params
-  
+
   // Convert "northern-region" back to "Northern Region"
   const regionName = resolvedParams.slug
     .split('-')
     .map(word => word.charAt(0).toUpperCase() + word.slice(1))
     .join(' ')
 
-  // 1. Find the region by its name to get the actual ID
   const region = await prisma.region.findUnique({
-    where: { name: regionName }
+    where: { name: regionName },
   })
 
   if (!region) return notFound()
 
-  // 2. Fetch the stats using the ID
-  const stats = await getSingleRegionStats(region.id)
+  const [stats, pastoratesRaw] = await Promise.all([
+    getSingleRegionStats(region.id),
+    prisma.pastorate.findMany({
+      where: { region_id: region.id },
+      include: {
+        churches: { select: { id: true }, where: { deleted_at: null } },
+      },
+      orderBy: { name: 'asc' },
+    }),
+  ])
 
   if ('error' in stats) {
     return <div className="p-xl text-destructive">{stats.error}</div>
   }
+
+  const pastorateIds = pastoratesRaw.map(p => p.id)
+  const pastors = pastorateIds.length > 0
+    ? await prisma.user.findMany({
+        where: {
+          pastorate_id: { in: pastorateIds },
+          role: 'PASTORATE_PASTOR',
+          is_active: true,
+        },
+        select: { pastorate_id: true, first_name: true, last_name: true, phone: true },
+      })
+    : []
+
+  const pastorByPastorate = new Map<string, { name: string | null; phone: string | null }>()
+  for (const p of pastors) {
+    if (p.pastorate_id && !pastorByPastorate.has(p.pastorate_id)) {
+      pastorByPastorate.set(p.pastorate_id, {
+        name: [p.first_name, p.last_name].filter(Boolean).join(' ') || null,
+        phone: p.phone,
+      })
+    }
+  }
+
+  const pastorates = pastoratesRaw.map(p => ({
+    id: p.id,
+    name: p.name,
+    overseer_name: p.overseer_name,
+    church_count: p.churches.length,
+    pastor_name: pastorByPastorate.get(p.id)?.name ?? null,
+    pastor_phone: pastorByPastorate.get(p.id)?.phone ?? null,
+  }))
 
   return (
     <div className="space-y-xl">
@@ -47,8 +84,13 @@ async function RegionDetailContent({ params }: { params: Promise<{ slug: string 
         </div>
       </div>
 
-      {/* Use the Chairman's exact dashboard client component */}
       <RegionalDashboardClient stats={stats} userRole="NATIONAL" />
+
+      <PastoratesList
+        regionId={region.id}
+        regionName={stats.regionName}
+        pastorates={pastorates}
+      />
     </div>
   )
 }

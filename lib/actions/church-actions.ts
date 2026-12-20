@@ -13,6 +13,7 @@ const churchSchema = z.object({
   church_code: z.string().min(1, 'Church Code is required'),
   church_name: z.string().min(1, 'Church Name is required'),
   region_id: z.string().min(1, 'Region is required'),
+  pastorate_id: z.string().optional().transform(v => v === '' ? undefined : v),
   pastor_name: z.string().min(1, 'Pastor Name is required'),
   pastor_phone: z.string().min(10, 'Valid pastor phone is required'),
   treasurer_name: z.string().min(1, 'Treasurer Name is required'),
@@ -25,6 +26,7 @@ export async function getChurches() {
       where: { deleted_at: null },
       include: {
         region: true,
+        pastorate: { select: { name: true } },
         payments: {
           where: { status: 'Paid' },
           include: { allocations: true },
@@ -85,7 +87,10 @@ export async function getChurches() {
         id: church.id,
         church_code: church.church_code,
         church_name: church.church_name,
+        region_id: church.region_id,
         region: church.region ? { name: church.region.name } : null,
+        pastorate_id: church.pastorate_id,
+        pastorate_name: church.pastorate?.name ?? null,
         pastor_name: church.pastor_name,
         pastor_phone: church.pastor_phone,
         treasurer_name: church.treasurer_name,
@@ -177,6 +182,7 @@ export async function createChurch(formData: FormData) {
     church_code: formData.get('church_code') as string,
     church_name: formData.get('church_name') as string,
     region_id: formData.get('region_id') as string,
+    pastorate_id: (formData.get('pastorate_id') as string) || '',
     pastor_name: formData.get('pastor_name') as string,
     pastor_phone: formData.get('pastor_phone') as string,
     treasurer_name: formData.get('treasurer_name') as string,
@@ -187,14 +193,28 @@ export async function createChurch(formData: FormData) {
   if (!validated.success) return { error: validated.error.issues[0].message }
 
   try {
-    // RBAC GUARD
     await verifyOperationsAccess()
+
+    // Server-side validation — the DB does not enforce that the chosen
+    // pastorate belongs to the church's region. Without this check the two
+    // fields can silently drift (church in "Northern", pastorate in "Southern").
+    if (validated.data.pastorate_id) {
+      const pastorate = await prisma.pastorate.findUnique({
+        where: { id: validated.data.pastorate_id },
+        select: { region_id: true },
+      })
+      if (!pastorate) return { error: 'Pastorate not found.' }
+      if (pastorate.region_id !== validated.data.region_id) {
+        return { error: 'Pastorate must belong to the selected region.' }
+      }
+    }
 
     const created = await prisma.church.create({
       data: {
         church_code: validated.data.church_code,
         church_name: validated.data.church_name,
         region_id: validated.data.region_id,
+        pastorate_id: validated.data.pastorate_id ?? null,
         pastor_name: validated.data.pastor_name,
         pastor_phone: validated.data.pastor_phone,
         treasurer_name: validated.data.treasurer_name,
@@ -211,6 +231,7 @@ export async function createChurch(formData: FormData) {
         church_code: created.church_code,
         church_name: created.church_name,
         region_id: created.region_id,
+        pastorate_id: created.pastorate_id,
         pastor_name: created.pastor_name,
         pastor_phone: created.pastor_phone,
         treasurer_name: created.treasurer_name,
@@ -236,13 +257,14 @@ export async function updateChurch(id: string, formData: FormData) {
   }
 
   try {
-    // RBAC GUARD
     await verifyOperationsAccess()
 
     const beforeChurch = await prisma.church.findUnique({
       where: { id },
       select: {
         church_name: true,
+        region_id: true,
+        pastorate_id: true,
         pastor_name: true,
         pastor_phone: true,
         treasurer_name: true,
@@ -252,10 +274,27 @@ export async function updateChurch(id: string, formData: FormData) {
     })
     if (!beforeChurch) return { error: 'Church not found.' }
 
+    // Region is immutable on edit (not in formData). The pastorate is
+    // constrained to that region.
+    const rawPastorate = (formData.get('pastorate_id') as string) || ''
+    const newPastorateId = rawPastorate === '' ? null : rawPastorate
+
+    if (newPastorateId) {
+      const pastorate = await prisma.pastorate.findUnique({
+        where: { id: newPastorateId },
+        select: { region_id: true },
+      })
+      if (!pastorate) return { error: 'Pastorate not found.' }
+      if (pastorate.region_id !== beforeChurch.region_id) {
+        return { error: 'Pastorate must belong to the church\'s region.' }
+      }
+    }
+
     const updated = await prisma.church.update({
       where: { id },
       data: {
         church_name: rawData.church_name,
+        pastorate_id: newPastorateId,
         pastor_name: rawData.pastor_name,
         pastor_phone: rawData.pastor_phone,
         treasurer_name: rawData.treasurer_name,
@@ -269,6 +308,7 @@ export async function updateChurch(id: string, formData: FormData) {
       entityId: id,
       beforeData: {
         church_name: beforeChurch.church_name,
+        pastorate_id: beforeChurch.pastorate_id,
         pastor_name: beforeChurch.pastor_name,
         pastor_phone: beforeChurch.pastor_phone,
         treasurer_name: beforeChurch.treasurer_name,
@@ -276,6 +316,7 @@ export async function updateChurch(id: string, formData: FormData) {
       },
       afterData: {
         church_name: updated.church_name,
+        pastorate_id: updated.pastorate_id,
         pastor_name: updated.pastor_name,
         pastor_phone: updated.pastor_phone,
         treasurer_name: updated.treasurer_name,
@@ -294,18 +335,12 @@ export async function updateChurch(id: string, formData: FormData) {
 
 export async function deleteChurch(id: string) {
   try {
-    // RBAC GUARD
     await verifyOperationsAccess()
 
-const beforeChurch = await prisma.church.findUnique({ where: { id } })
+    const beforeChurch = await prisma.church.findUnique({ where: { id } })
     if (!beforeChurch) return { error: 'Church not found.' }
     if (beforeChurch.deleted_at) return { error: 'Church is already deleted.' }
 
-    // Unit 20.6a — consistency with approveChurchDeletionRequest (Phase B):
-    // a church with unresolved financial staging cannot be deleted via ANY
-    // path (direct or request-based). Otherwise we orphan PendingPayment /
-    // WriteOff / UnmatchedPayment rows against a deleted church, which would
-    // later block their approval or corrupt defunct-flag computation.
     const [pendingPayments, pendingWriteOffs, pendingUnmatched] = await Promise.all([
       prisma.pendingPayment.count({ where: { church_id: id, status: 'Pending' } }),
       prisma.writeOff.count({ where: { church_id: id, status: 'Pending' } }),

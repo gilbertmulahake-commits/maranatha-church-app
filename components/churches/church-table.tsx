@@ -40,7 +40,10 @@ export type ChurchRow = {
   id: string
   church_code: string
   church_name: string
+  region_id: string
   region: { name: string } | null
+  pastorate_id: string | null
+  pastorate_name: string | null
   pastor_name: string
   pastor_phone: string
   treasurer_name: string
@@ -85,7 +88,7 @@ export function ChurchTable({
   const [sortConfig, setSortConfig] = useState<{ key: keyof ChurchRow; direction: 'asc' | 'desc' } | null>({ key: 'church_name', direction: 'asc' })
   const [currentPage, setCurrentPage] = useState(1)
   const rowsPerPage = 15
-  
+
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [isBulkLoading, setIsBulkLoading] = useState(false)
   const [churchToDelete, setChurchToDelete] = useState<ChurchRow | null>(null)
@@ -141,6 +144,7 @@ export function ChurchTable({
       'Church Code': c.church_code,
       'Church Name': c.church_name,
       'Region': c.region?.name || 'Unassigned',
+      'Pastorate': c.pastorate_name || '',
       'Pastor': c.pastor_name,
       'Treasurer': c.treasurer_name,
       'Contact Phone': c.contact_phone,
@@ -196,7 +200,7 @@ export function ChurchTable({
     setIsBulkLoading(true)
     try {
       const selectedChurches = data.filter(c => selectedIds.includes(c.id))
-      
+
       const recipients = selectedChurches.map(c => ({
         phone: c.contact_phone,
         name: c.treasurer_name || c.pastor_name || 'Church Leader',
@@ -206,9 +210,9 @@ export function ChurchTable({
       }))
 
       const res = await sendBulkReminders(recipients, 'NATIONAL')
-      
+
       if (res?.error) throw new Error(res.error)
-      
+
       toast.success(`Reminders sent to ${recipients.length} churches`)
       setSelectedIds([])
     } catch (error) {
@@ -236,8 +240,7 @@ export function ChurchTable({
 
   return (
     <div className="space-y-md">
-      
-      {/* MASTER TOOLBAR IMPLEMENTATION */}
+
       <TableToolbar
         title="Churches"
         subtitle={`National Registry · ${data.length} total`}
@@ -275,8 +278,8 @@ export function ChurchTable({
         }
 
         filter={
-          <Select 
-            value={regionFilter} 
+          <Select
+            value={regionFilter}
             onValueChange={(val) => { setRegionFilter(val as string); setCurrentPage(1); }}
           >
             <SelectTrigger className="h-9 w-full bg-card text-xs">
@@ -290,8 +293,8 @@ export function ChurchTable({
         }
 
         sort={
-          <Select 
-            value={statusFilter} 
+          <Select
+            value={statusFilter}
             onValueChange={(val) => { setStatusFilter(val as string); setCurrentPage(1); }}
           >
             <SelectTrigger className="h-9 w-full bg-card text-xs">
@@ -309,7 +312,7 @@ export function ChurchTable({
           <div className="flex items-center gap-2 w-full @[600px]:w-auto justify-end">
             <PrintButton onClick={handleGlobalPrint} disabled={data.length === 0} />
             <div className="shrink-0">
-              <ExportDropdown 
+              <ExportDropdown
                 onExportCsv={() => handleGlobalExport('csv')}
                 onExportExcel={() => handleGlobalExport('excel')}
                 onExportPdf={() => handleGlobalExport('pdf')}
@@ -321,17 +324,17 @@ export function ChurchTable({
 
         selectionCount={selectedIds.length}
         onClearSelection={() => setSelectedIds([])}
-        
+
         bulkActionSlot={
           <div className="flex items-center gap-2">
-            <Button 
-              onClick={handleBulkReminder} 
+            <Button
+              onClick={handleBulkReminder}
               disabled={isBulkLoading}
               className="h-8 text-paragraph-small font-bold bg-primary text-primary-foreground"
             >
               {isBulkLoading ? 'Sending...' : 'Send Reminders'}
             </Button>
-            <ExportDropdown 
+            <ExportDropdown
               onExportCsv={() => { exportToCsv(`churches-selected-${dateStr}`, generateExportData('selected')); setSelectedIds([]); }}
               onExportExcel={() => { exportToExcel(`churches-selected-${dateStr}`, generateExportData('selected'), 'Selected Churches'); setSelectedIds([]); }}
               onExportPdf={() => { exportToPdf(`churches-selected-${dateStr}`, 'Churches Registry (Selected)', `Total: ${selectedIds.length}`, generateExportData('selected')); setSelectedIds([]); }}
@@ -344,7 +347,7 @@ export function ChurchTable({
         <TableHeader className="bg-muted/50">
           <TableRow>
             <TableHead className="w-[40px] text-center">
-              <Checkbox 
+              <Checkbox
                 checked={selectedIds.length > 0 && selectedIds.length === paginatedData.length}
                 onCheckedChange={toggleAll}
               />
@@ -354,6 +357,9 @@ export function ChurchTable({
             </TableHead>
             <TableHead className="cursor-pointer hover:bg-muted text-paragraph-small font-medium text-muted-foreground" onClick={() => requestSort('region')}>
               <div className="flex items-center gap-xs">Region <ArrowUpDown className="h-3 w-3" /></div>
+            </TableHead>
+            <TableHead className="cursor-pointer hover:bg-muted text-paragraph-small font-medium text-muted-foreground" onClick={() => requestSort('pastorate_name')}>
+              <div className="flex items-center gap-xs">Pastorate <ArrowUpDown className="h-3 w-3" /></div>
             </TableHead>
             <TableHead className="text-paragraph-small font-medium text-muted-foreground">Pastor</TableHead>
             <TableHead className="text-paragraph-small font-medium text-muted-foreground">Treasurer</TableHead>
@@ -370,7 +376,7 @@ export function ChurchTable({
         <TableBody>
           {paginatedData.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={9} className="text-center py-12 text-paragraph-small text-muted-foreground">
+              <TableCell colSpan={10} className="text-center py-12 text-paragraph-small text-muted-foreground">
                 No churches found matching your filters.
               </TableCell>
             </TableRow>
@@ -380,13 +386,13 @@ export function ChurchTable({
               const paidAmount = periodView === 'year' ? church.annualPaid : church.monthlyPaid
               const outstandingAmount = periodView === 'year' ? church.annualOutstanding : church.monthlyOutstanding
               const credit = periodView === 'year' ? church.annualCredit : church.monthlyCredit
-              
+
               const prepaidText = formatPrepaidStatus(credit, periodView === 'year' ? 'Annual' : 'Monthly')
 
               return (
                 <TableRow key={church.id} className="hover:bg-muted/50">
                   <TableCell className="text-center">
-                    <Checkbox 
+                    <Checkbox
                       checked={selectedIds.includes(church.id)}
                       onCheckedChange={() => toggleOne(church.id)}
                     />
@@ -398,6 +404,7 @@ export function ChurchTable({
                     <div className="font-mono text-paragraph-mini text-muted-foreground">{church.church_code}</div>
                   </TableCell>
                   <TableCell className="text-paragraph-small text-muted-foreground">{church.region?.name || 'Unassigned'}</TableCell>
+                  <TableCell className="text-paragraph-small text-muted-foreground">{church.pastorate_name || '—'}</TableCell>
                   <TableCell>
                     <div className="font-medium text-foreground text-paragraph-small">{church.pastor_name}</div>
                     <div className="font-mono text-paragraph-mini text-muted-foreground">{church.pastor_phone}</div>
@@ -430,7 +437,6 @@ export function ChurchTable({
                           </Button>
                         }
                       />
-                      {/* FIXED: Added sideOffset={0} */}
                       <DropdownMenuContent align="end" sideOffset={0} className="w-56">
                         <DropdownMenuGroup>
                           <DropdownMenuLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
@@ -500,7 +506,7 @@ export function ChurchTable({
         />
       )}
 
-      <ExportConfirmDialog 
+      <ExportConfirmDialog
         open={!!pendingAction}
         onOpenChange={(open) => !open && setPendingAction(null)}
         actionType={pendingAction?.type || 'export'}

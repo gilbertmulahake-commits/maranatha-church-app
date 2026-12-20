@@ -17,6 +17,10 @@ export const REGIONAL_ROLES: Role[] = [
   'REGIONAL_TREASURER'
 ]
 
+export const PASTORATE_ROLES: Role[] = [
+  'PASTORATE_PASTOR'
+]
+
 export const LOCAL_ROLES: Role[] = [
   'LOCAL_PASTOR',
   'CHURCH_TREASURER'
@@ -33,6 +37,10 @@ export function isNationalLevel(role: Role | string | null | undefined): boolean
 
 export function isRegionalLevel(role: Role | string | null | undefined): boolean {
   return !!role && REGIONAL_ROLES.includes(role as Role)
+}
+
+export function isPastorateLevel(role: Role | string | null | undefined): boolean {
+  return !!role && PASTORATE_ROLES.includes(role as Role)
 }
 
 export function isLocalLevel(role: Role | string | null | undefined): boolean {

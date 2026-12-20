@@ -10,7 +10,7 @@ interface Props {
   churchName: string
   pastorName: string
   phone: string
-  senderRole: 'NATIONAL' | 'REGIONAL'
+  senderRole: 'NATIONAL' | 'REGIONAL' | 'PASTORATE'
   annualOutstanding: number
   monthlyOutstanding: number
 }
@@ -44,8 +44,8 @@ export function SendReminderButton({
   }
 
   return (
-    <DropdownMenuItem 
-      onClick={handleSend} 
+    <DropdownMenuItem
+      onClick={handleSend}
       className="cursor-pointer text-paragraph-small whitespace-nowrap"
     >
       <MessageSquare className="mr-2 h-4 w-4" /> Remind Pastor

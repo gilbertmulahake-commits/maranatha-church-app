@@ -33,6 +33,7 @@ import { Role } from '@prisma/client'
 import {
   isNationalLevel,
   isRegionalLevel,
+  isPastorateLevel,
   isFinanceAdmin,
   isOperationsAdmin,
   isNationalTreasurer,
@@ -132,6 +133,12 @@ export function AppSidebar({
     navMain = [
       { title: 'Regional Dashboard', url: '/dashboard/regional', icon: IconLayoutDashboard },
       { title: 'Regional Payments', url: '/dashboard/payments', icon: IconCreditCard },
+      { title: 'Reports', url: '/dashboard/reports', icon: IconFileText },
+    ]
+  } else if (isPastorateLevel(role)) {
+    navMain = [
+      { title: 'Pastorate Dashboard', url: '/dashboard/pastorate', icon: IconLayoutDashboard },
+      { title: 'Pastorate Payments', url: '/dashboard/payments', icon: IconCreditCard },
       { title: 'Reports', url: '/dashboard/reports', icon: IconFileText },
     ]
   } else {

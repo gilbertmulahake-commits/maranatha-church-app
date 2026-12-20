@@ -1,0 +1,522 @@
+'use client'
+
+import { useState, useMemo } from 'react'
+import {
+  ArrowUpDown,
+  MoreHorizontal,
+  Eye,
+  Send,
+  Loader2
+} from 'lucide-react'
+import Link from 'next/link'
+import { toast } from 'sonner'
+import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/ui/checkbox'
+import { TableToolbar } from '@/components/ui/table-toolbar'
+import { DataTablePagination } from '@/components/ui/data-table-pagination'
+import { ExportDropdown } from '@/components/ui/export-dropdown'
+import { ExportConfirmDialog } from '@/components/ui/export-confirm-dialog'
+import { TableShell } from '@/components/ui/table-shell'
+import { PrintButton } from '@/components/ui/print-button'
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '@/components/ui/select'
+import {
+  TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from '@/components/ui/table'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { PastorateChurchData } from '@/lib/actions/pastorate-actions'
+import { sendBulkReminders } from '@/lib/actions/sms-actions'
+import { SendReminderButton } from '@/components/dashboard/send-reminder-button'
+import { ViewChurchDialog } from '@/components/churches/view-church-dialog'
+import type { ChurchRow } from '@/components/churches/church-table'
+import { formatPrepaidStatus } from '@/lib/utils/format'
+import { exportToCsv, exportToExcel, exportToPdf } from '@/lib/utils/export-advanced'
+import { InfoTooltip } from '@/components/help/info-tooltip'
+import { INFO_TOOLTIPS } from '@/lib/help/content'
+
+interface Props {
+  churches: PastorateChurchData[]
+  pastorateName: string
+  search: string
+  setSearch: (val: string) => void
+  statusFilter: string
+  setStatusFilter: (val: string) => void
+  currentPage: number
+  setCurrentPage: (val: number) => void
+  periodView: 'month' | 'year'
+  setPeriodView: (val: 'month' | 'year') => void
+}
+
+function formatCurrency(amount: number) {
+  return new Intl.NumberFormat('en-KE', {
+    style: 'currency',
+    currency: 'KES',
+    maximumFractionDigits: 0,
+  }).format(amount)
+}
+
+export function PastorateTable({
+  churches,
+  pastorateName,
+  search,
+  setSearch,
+  statusFilter,
+  setStatusFilter,
+  currentPage,
+  setCurrentPage,
+  periodView,
+  setPeriodView,
+}: Props) {
+  const [sortConfig, setSortConfig] = useState<{
+    key: keyof PastorateChurchData
+    direction: 'asc' | 'desc'
+  } | null>(null)
+  const rowsPerPage = 15
+
+  const [viewingChurch, setViewingChurch] = useState<ChurchRow | null>(null)
+  const [selectedChurches, setSelectedChurches] = useState<string[]>([])
+  const [isBulkSending, setIsBulkSending] = useState(false)
+  const [pendingAction, setPendingAction] = useState<{ type: 'print' | 'export', format?: 'csv' | 'excel' | 'pdf' } | null>(null)
+
+    const mapToChurchRow = (church: PastorateChurchData): ChurchRow => ({
+    id: church.id,
+    church_code: church.church_code,
+    church_name: church.church_name,
+    region_id: church.region_id,
+    region: { name: pastorateName },
+    pastorate_id: church.pastorate_id,
+    pastorate_name: church.pastorate_name,
+    pastor_name: church.pastor_name,
+    pastor_phone: church.pastor_phone,
+    treasurer_name: church.treasurer_name,
+    contact_phone: church.contact_phone,
+    annualPaid: church.annualPaid,
+    monthlyPaid: church.monthlyPaid,
+    annualOutstanding: church.annualOutstanding,
+    monthlyOutstanding: church.monthlyOutstanding,
+    annualCredit: church.annualCredit,
+    monthlyCredit: church.monthlyCredit,
+    status: church.status,
+    annualStatus: church.annualStatus,
+    monthlyStatus: church.monthlyStatus,
+  })
+
+  const sortedChurches = useMemo(() => {
+    const sortableItems = [...churches]
+    if (sortConfig !== null) {
+      sortableItems.sort((a, b) => {
+        const aValue = a[sortConfig.key] || ''
+        const bValue = b[sortConfig.key] || ''
+        if (aValue < bValue) return sortConfig.direction === 'asc' ? -1 : 1
+        if (aValue > bValue) return sortConfig.direction === 'asc' ? 1 : -1
+        return 0
+      })
+    }
+    return sortableItems
+  }, [churches, sortConfig])
+
+  const requestSort = (key: keyof PastorateChurchData) => {
+    let direction: 'asc' | 'desc' = 'asc'
+    if (sortConfig && sortConfig.key === key && sortConfig.direction === 'asc') {
+      direction = 'desc'
+    }
+    setSortConfig({ key, direction })
+  }
+
+  const totalPages = Math.ceil(sortedChurches.length / rowsPerPage)
+  const startIndex = (currentPage - 1) * rowsPerPage
+  const paginatedData = sortedChurches.slice(startIndex, startIndex + rowsPerPage)
+
+  const toggleAll = () => {
+    if (selectedChurches.length === paginatedData.length && paginatedData.length > 0) {
+      setSelectedChurches([])
+    } else {
+      setSelectedChurches(paginatedData.map((c) => c.id))
+    }
+  }
+
+  const toggleOne = (id: string) => {
+    setSelectedChurches((prev) =>
+      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
+    )
+  }
+
+  const generateExportData = (scope: 'all' | 'selected' = 'all') => {
+    const rowsToExport = scope === 'selected'
+      ? sortedChurches.filter(c => selectedChurches.includes(c.id))
+      : sortedChurches
+
+    return rowsToExport.map(c => ({
+      'Church Code': c.church_code,
+      'Church Name': c.church_name,
+      'Pastor': c.pastor_name,
+      'Treasurer': c.treasurer_name,
+      'Annual Paid': c.annualPaid,
+      'Annual Out': c.annualOutstanding,
+      'Monthly Paid': c.monthlyPaid,
+      'Monthly Out': c.monthlyOutstanding,
+      'Status': c.status
+    }))
+  }
+
+  const dateStr = new Date().toISOString().split('T')[0]
+
+  const executeAction = (scope: 'all' | 'selected') => {
+    if (!pendingAction) return
+
+    const exportData = generateExportData(scope)
+    const suffix = scope === 'selected' ? '-selected' : ''
+    const titleSuffix = scope === 'selected' ? ' (Selected)' : ''
+
+    if (pendingAction.type === 'print') {
+      exportToPdf(`pastorate-${pastorateName}-print-${dateStr}${suffix}`, `${pastorateName} Churches${titleSuffix}`, `Total: ${scope === 'selected' ? selectedChurches.length : churches.length}`, exportData, 'landscape', true)
+    } else if (pendingAction.type === 'export') {
+      if (pendingAction.format === 'csv') exportToCsv(`pastorate-${pastorateName}-${dateStr}${suffix}`, exportData)
+      else if (pendingAction.format === 'excel') exportToExcel(`pastorate-${pastorateName}-${dateStr}${suffix}`, exportData, 'Pastorate Churches')
+      else if (pendingAction.format === 'pdf') exportToPdf(`pastorate-${pastorateName}-${dateStr}${suffix}`, `${pastorateName} Churches${titleSuffix}`, `Total: ${scope === 'selected' ? selectedChurches.length : churches.length}`, exportData)
+    }
+
+    if (scope === 'selected') toast.success(`Exported ${selectedChurches.length} records`)
+    setPendingAction(null)
+  }
+
+  const handleGlobalPrint = () => {
+    if (selectedChurches.length > 0) setPendingAction({ type: 'print' })
+    else exportToPdf(`pastorate-${pastorateName}-print-${dateStr}`, `${pastorateName} Churches`, `Total: ${churches.length}`, generateExportData('all'), 'landscape', true)
+  }
+
+  const handleGlobalExport = (format: 'csv' | 'excel' | 'pdf') => {
+    if (selectedChurches.length > 0) setPendingAction({ type: 'export', format })
+    else {
+      if (format === 'csv') exportToCsv(`pastorate-${pastorateName}-${dateStr}`, generateExportData('all'))
+      if (format === 'excel') exportToExcel(`pastorate-${pastorateName}-${dateStr}`, generateExportData('all'), 'Pastorate Churches')
+      if (format === 'pdf') exportToPdf(`pastorate-${pastorateName}-${dateStr}`, `${pastorateName} Churches`, `Total: ${churches.length}`, generateExportData('all'))
+    }
+  }
+
+  const handleBulkReminder = async () => {
+    if (selectedChurches.length === 0) return
+    setIsBulkSending(true)
+
+    const selectedData = churches.filter((c) => selectedChurches.includes(c.id))
+    const recipients = selectedData
+      .filter((c) => c.pastor_phone)
+      .map((c) => ({
+        phone: c.pastor_phone,
+        name: c.pastor_name,
+        type: 'Pastor' as const,
+        annualOutstanding: c.annualOutstanding,
+        monthlyOutstanding: c.monthlyOutstanding,
+      }))
+
+    if (recipients.length === 0) {
+      toast.error('No pastor phone numbers available for selected churches')
+      setIsBulkSending(false)
+      return
+    }
+
+    const res = await sendBulkReminders(recipients, 'PASTORATE')
+
+    setIsBulkSending(false)
+    if (res.error) {
+      toast.error(res.error)
+    } else {
+      toast.success(`Sent ${res.successCount} reminders successfully`)
+      setSelectedChurches([])
+    }
+  }
+
+  const isMonthly = periodView === 'month'
+  const paidLabel = isMonthly ? 'Monthly Paid' : 'Annual Paid'
+  const outLabel = isMonthly ? 'Monthly Out' : 'Annual Out'
+
+  return (
+    <div className="space-y-md">
+      <TableToolbar
+        title="Churches in Pastorate"
+        subtitle={`${churches.length} churches`}
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search churches..."
+
+        toggle={
+          <div className="flex items-center gap-1 bg-muted rounded-md p-1 h-9 w-full @[450px]:w-auto">
+            <Button
+              variant="ghost" size="sm"
+              className={cn(
+                "h-7 flex-1 @[450px]:flex-none px-3 text-xs transition-all",
+                periodView === 'month' ? 'bg-card text-foreground font-bold shadow-sm' : 'text-muted-foreground font-medium'
+              )}
+              onClick={() => setPeriodView('month')}
+            >
+              Monthly
+            </Button>
+            <Button
+              variant="ghost" size="sm"
+              className={cn(
+                "h-7 flex-1 @[450px]:flex-none px-3 text-xs transition-all",
+                periodView === 'year' ? 'bg-card text-foreground font-bold shadow-sm' : 'text-muted-foreground font-medium'
+              )}
+              onClick={() => setPeriodView('year')}
+            >
+              Yearly
+            </Button>
+            <InfoTooltip
+              label="Strict Bucket Isolation"
+              content={INFO_TOOLTIPS.strictBucketIsolation}
+            />
+          </div>
+        }
+
+        sort={
+          <Select
+            value={statusFilter}
+            onValueChange={(val) => { if (val) setStatusFilter(val) }}
+          >
+            <SelectTrigger className="h-9 w-full bg-card text-xs">
+              <SelectValue placeholder="Status" />
+            </SelectTrigger>
+            <SelectContent align="start" sideOffset={0}>
+              {['All', 'Paid', 'Partial', 'Overdue'].map(opt => (
+                <SelectItem key={opt} value={opt}>{opt}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        }
+
+        actions={
+          <div className="flex items-center gap-2 w-full @[600px]:w-auto justify-end">
+            <PrintButton onClick={handleGlobalPrint} disabled={churches.length === 0} />
+            <div className="shrink-0">
+              <ExportDropdown
+                onExportCsv={() => handleGlobalExport('csv')}
+                onExportExcel={() => handleGlobalExport('excel')}
+                onExportPdf={() => handleGlobalExport('pdf')}
+                disabled={churches.length === 0}
+              />
+            </div>
+          </div>
+        }
+
+        selectionCount={selectedChurches.length}
+        onClearSelection={() => setSelectedChurches([])}
+        bulkActionSlot={
+          <div className="flex items-center gap-2">
+            <Button
+              onClick={handleBulkReminder}
+              disabled={isBulkSending}
+              className="h-8 bg-primary text-primary-foreground font-bold"
+            >
+              {isBulkSending ? <Loader2 className="mr-2 h-3 w-3 animate-spin" /> : <Send className="mr-2 h-3 w-3" />}
+              Send Reminders
+            </Button>
+            <ExportDropdown
+              onExportCsv={() => { exportToCsv(`pastorate-selected-${dateStr}`, generateExportData('selected')); setSelectedChurches([]); }}
+              onExportExcel={() => { exportToExcel(`pastorate-selected-${dateStr}`, generateExportData('selected'), 'Selected Churches'); setSelectedChurches([]); }}
+              onExportPdf={() => { exportToPdf(`pastorate-selected-${dateStr}`, 'Selected Churches', `Total: ${selectedChurches.length}`, generateExportData('selected')); setSelectedChurches([]); }}
+            />
+          </div>
+        }
+      />
+
+      <TableShell>
+        <TableHeader className="bg-muted/50">
+          <TableRow>
+            <TableHead className="w-[50px]">
+              <Checkbox
+                checked={selectedChurches.length === paginatedData.length && paginatedData.length > 0}
+                onCheckedChange={toggleAll}
+              />
+            </TableHead>
+            <TableHead
+              className="cursor-pointer hover:bg-muted text-paragraph-small font-medium text-muted-foreground"
+              onClick={() => requestSort('church_name')}
+            >
+              <div className="flex items-center gap-xs">
+                Church <ArrowUpDown className="h-3 w-3" />
+              </div>
+            </TableHead>
+            <TableHead className="text-paragraph-small font-medium text-muted-foreground">Pastor</TableHead>
+            <TableHead className="text-paragraph-small font-medium text-muted-foreground">Treasurer</TableHead>
+            <TableHead
+              className="cursor-pointer hover:bg-muted text-paragraph-small font-medium text-muted-foreground"
+              onClick={() => requestSort(isMonthly ? 'monthlyPaid' : 'annualPaid')}
+            >
+              <div className="flex items-center gap-xs">
+                {paidLabel} <ArrowUpDown className="h-3 w-3" />
+              </div>
+            </TableHead>
+            <TableHead
+              className="cursor-pointer hover:bg-muted text-paragraph-small font-medium text-muted-foreground"
+              onClick={() => requestSort(isMonthly ? 'monthlyOutstanding' : 'annualOutstanding')}
+            >
+              <div className="flex items-center gap-xs">
+                {outLabel} <ArrowUpDown className="h-3 w-3" />
+              </div>
+            </TableHead>
+            <TableHead className="text-paragraph-small font-medium text-muted-foreground">Status</TableHead>
+            <TableHead className="text-right text-paragraph-small font-medium text-muted-foreground">Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {paginatedData.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={8} className="text-center py-12 text-paragraph-small text-muted-foreground">
+                No churches found matching your filters.
+              </TableCell>
+            </TableRow>
+          ) : (
+            paginatedData.map((church) => {
+              const activeStatus = isMonthly ? church.monthlyStatus : church.annualStatus
+              const prepaidStatus = isMonthly
+                ? formatPrepaidStatus(church.monthlyCredit, 'Monthly')
+                : formatPrepaidStatus(church.annualCredit, 'Annual')
+
+              return (
+                <TableRow key={church.id} className="hover:bg-muted/50">
+                  <TableCell>
+                    <Checkbox
+                      checked={selectedChurches.includes(church.id)}
+                      onCheckedChange={() => toggleOne(church.id)}
+                    />
+                  </TableCell>
+                  <TableCell>
+                    <Link
+                      href={`/dashboard/churches/${church.church_code}`}
+                      className="font-medium text-foreground text-paragraph-small hover:underline"
+                    >
+                      {church.church_name}
+                    </Link>
+                    <div className="font-mono text-paragraph-mini text-muted-foreground flex items-center gap-2">
+                      {church.church_code}
+                      {church.is_defunct && (
+                        <Badge
+                          variant="outline"
+                          className="bg-gray-100 text-gray-700 border-gray-200"
+                        >
+                          Defunct
+                        </Badge>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <div className="text-foreground text-paragraph-small">
+                      {church.pastor_name || 'N/A'}
+                    </div>
+                    <div className="text-paragraph-mini tabular-nums text-muted-foreground">
+                      {church.pastor_phone}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <div className="text-foreground text-paragraph-small">
+                      {church.treasurer_name}
+                    </div>
+                    <div className="text-paragraph-mini tabular-nums text-muted-foreground">
+                      {church.contact_phone}
+                    </div>
+                  </TableCell>
+
+                  <TableCell className="tabular-nums font-medium text-emerald-600 text-paragraph-small">
+                    {formatCurrency(isMonthly ? church.monthlyPaid : church.annualPaid)}
+                  </TableCell>
+
+                  <TableCell className="tabular-nums font-medium text-paragraph-small">
+                    {prepaidStatus ? (
+                      <span className="text-emerald-600">{prepaidStatus}</span>
+                    ) : (
+                      <span className="text-destructive">
+                        {formatCurrency(isMonthly ? church.monthlyOutstanding : church.annualOutstanding)}
+                      </span>
+                    )}
+                  </TableCell>
+
+                  <TableCell>
+                    <Badge
+                      variant="outline"
+                      className={
+                        activeStatus === 'Paid'
+                          ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                          : activeStatus === 'Partial'
+                          ? 'bg-amber-100 text-amber-700 border-amber-200'
+                          : activeStatus === 'Overdue'
+                          ? 'bg-red-100 text-red-700 border-red-200'
+                          : 'bg-gray-100 text-gray-700 border-gray-200'
+                      }
+                    >
+                      {activeStatus}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <Button variant="ghost" className="h-8 w-8 p-0">
+                            <span className="sr-only">Open menu</span>
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        }
+                      />
+                      <DropdownMenuContent align="end" sideOffset={0} className="w-56">
+                        <DropdownMenuGroup>
+                          <DropdownMenuLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                            Actions
+                          </DropdownMenuLabel>
+                        </DropdownMenuGroup>
+
+                        <DropdownMenuItem
+                          className="cursor-pointer text-paragraph-small whitespace-nowrap"
+                          onClick={() => setViewingChurch(mapToChurchRow(church))}
+                        >
+                          <Eye className="mr-2 h-4 w-4" /> View Details
+                        </DropdownMenuItem>
+
+                        <DropdownMenuSeparator />
+
+                        {(activeStatus === 'Partial' || activeStatus === 'Overdue') && (
+                          <SendReminderButton
+                            churchId={church.church_code}
+                            churchName={church.church_name}
+                            pastorName={church.pastor_name}
+                            phone={church.pastor_phone}
+                            senderRole="PASTORATE"
+                            annualOutstanding={church.annualOutstanding}
+                            monthlyOutstanding={church.monthlyOutstanding}
+                          />
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </TableCell>
+                </TableRow>
+              )
+            })
+          )}
+        </TableBody>
+      </TableShell>
+
+      <DataTablePagination
+        currentPage={currentPage}
+        totalPages={totalPages}
+        totalItems={sortedChurches.length}
+        showingItems={paginatedData.length}
+        setCurrentPage={setCurrentPage}
+        itemName="churches"
+      />
+
+      <ViewChurchDialog church={viewingChurch} onClose={() => setViewingChurch(null)} />
+
+      <ExportConfirmDialog
+        open={!!pendingAction}
+        onOpenChange={(open) => !open && setPendingAction(null)}
+        actionType={pendingAction?.type || 'export'}
+        selectedCount={selectedChurches.length}
+        totalCount={churches.length}
+        onConfirm={executeAction}
+      />
+    </div>
+  )
+}

@@ -20,32 +20,32 @@ Fully activate the Pastorate layer: add scope predicates and scope helpers for `
 
 ### 2. Scope helpers — `lib/utils/report-scope.ts`
 
-**Pre-flight (Step 0):** read the current file shape before authoring — the return clauses shown below are the target but must match existing convention (e.g., where clauses at National tier return `{}` or `{ deleted_at: null }`).
+**Pre-flight confirmed (Step 0):** the existing tier branches all use `FAIL_CLOSED_ID` (a valid-but-impossible UUID, `00000000-0000-0000-0000-000000000000`) as the defensive fallback — `region_id ?? FAIL_CLOSED_ID`, `church_id ?? FAIL_CLOSED_ID`. The pastorate branch uses the same idiom.
 
-- `buildChurchWhere(dbUser)` — add a `isPastorateLevel(dbUser.role)` branch, placed before the fallback:
+**Import** — extend the existing `isNationalLevel` import with `isRegionalLevel`, `isLocalLevel`, `isPastorateLevel` from `@/lib/auth/roles`.
+
+- `buildChurchWhere(dbUser)` — add a `isPastorateLevel(dbUser.role)` branch, placed before the fail-closed fallback:
   ```typescript
   if (isPastorateLevel(dbUser.role)) {
-    if (!dbUser.pastorate_id) {
-      // Defensive: a PASTORATE_PASTOR without pastorate_id is misconfigured.
-      // Return a never-matching clause rather than falling through to National.
-      return { id: '__never_matches__' }
-    }
-    return { pastorate_id: dbUser.pastorate_id, deleted_at: null }
+    return { pastorate_id: dbUser.pastorate_id ?? FAIL_CLOSED_ID, deleted_at: null }
   }
   ```
 
 - `buildPaymentWhere(dbUser, regionId?)` — add a pastorate branch:
   ```typescript
   if (isPastorateLevel(dbUser.role)) {
-    if (!dbUser.pastorate_id) {
-      return { id: '__never_matches__' }
-    }
-    return { church: { pastorate_id: dbUser.pastorate_id } }
+    return { church: { pastorate_id: dbUser.pastorate_id ?? FAIL_CLOSED_ID } }
   }
   ```
   **Do NOT** add `deleted_at: null` to the church filter — money-ledger views preserve deleted churches per Unit 20.6a. Same deliberate design as the existing branches.
 
-- `scopeByRole(sortedRows, dbUser)` — unchanged.
+- `scopeByRole(sortedRows, dbUser)` — unchanged in behaviour. `PASTORATE_PASTOR` continues to return `[]` (they don't see Regional Scores) via the existing fallthrough.
+
+**Fold-in (in-scope cleanup — this file is being edited anyway):** the existing inline string comparisons in `buildChurchWhere`, `buildPaymentWhere`, and `scopeByRole`:
+- `dbUser.role === 'REGIONAL_CHAIRMAN' || dbUser.role === 'REGIONAL_TREASURER'` → `isRegionalLevel(dbUser.role)`
+- `dbUser.role === 'LOCAL_PASTOR' || dbUser.role === 'CHURCH_TREASURER'` → `isLocalLevel(dbUser.role)`
+
+Matches the Modular Role Predicates rule (Unit 27A); `report-scope.ts` was missed by the Issue 3 sweep. Same behaviour — `REGIONAL_ROLES` / `LOCAL_ROLES` contain exactly those pairs.
 
 ### 3. `/dashboard` redirect — Invariant 2 fix (primary)
 
@@ -54,8 +54,6 @@ Fully activate the Pastorate layer: add scope predicates and scope helpers for `
 ```typescript
 if (isPastorateLevel(dbUser.role)) {
   if (!dbUser.pastorate_id) {
-    // Misconfigured — cannot show a pastorate dashboard.
-    // Fallback to a controlled error page (new page not required — reuse /dashboard/local's pattern).
     return <ErrorState message="No pastorate assigned. Contact National HQ." />
   }
   redirect('/dashboard/pastorate')
@@ -97,13 +95,24 @@ Add an `isPastorateLevel(role)` branch before the `else` LOCAL branch:
 
 - `app/dashboard/pastorate/page.tsx` — Server Component under `<Suspense>` + `await connection()`; self-scopes via `getCurrentDbUser()`.
 - `lib/actions/pastorate-actions.ts` — `getPastorateDashboardData()`, `getPastorateChurches()`, both scoped via `getCurrentDbUser().pastorate_id`. No new guard (self-scoped by `getCurrentDbUser()`; if no `pastorate_id`, returns empty state).
-- **Pre-flight (Step 0):** read `lib/auth/current-user.ts` to check whether `getCurrentDbUser()` includes the `pastorate` relation. **Assumption:** it returns `User` without relations (matches existing pattern). **Recommended fix if so:** fetch `prisma.pastorate.findUnique({ where: { id: dbUser.pastorate_id } })` inside `getPastorateDashboardData()` — no change to the foundational helper. If the helper already includes `pastorate`, use `dbUser.pastorate.name` directly.
-- Components: `pastorate-dashboard-client.tsx`, `pastorate-kpi-cards.tsx`, `pastorate-table.tsx` — mirror the regional equivalents. Row actions reuse `SendReminderButton` (see Step 7 note on the prop misnomer).
+- **Pre-flight confirmed (Step 0):** `getCurrentDbUser()` returns bare `User` (no relations). Fetch the pastorate name separately in `getPastorateDashboardData()`:
+  ```typescript
+  const pastorate = await prisma.pastorate.findUnique({
+    where: { id: dbUser.pastorate_id! },
+    select: { name: true },
+  })
+  ```
+  **No change to `current-user.ts`** — the helper is `cache()`-wrapped and consumed by every guard/page/action; adding an `include` would ripple. One extra PK-indexed query in the action is the correct trade-off.
+- Components: `pastorate-dashboard-client.tsx`, `pastorate-kpi-cards.tsx`, `pastorate-table.tsx` — mirror the regional equivalents. Row actions reuse `SendReminderButton` with `senderRole='PASTORATE'` (see §7 sender-role note).
 - Page content: "Pastorate Dashboard" header + pastorate name subtitle, KPI cards, church list table, send-reminder per row.
 
 ### 7. Regional Chairman → Pastorate Pastor view/SMS
 
-- **Pre-flight (Step 0):** read `components/dashboard/send-reminder-button.tsx` to confirm the phone target. **Known papercut:** the `churchId` prop receives `church.church_code` (not the UUID) at all call sites — pre-existing, works, tracker-flagged. Do not fix in 27C.
+- **Pre-flight confirmed (Step 0):** `SendReminderButton` takes `phone: string` as a caller-supplied prop — the caller decides `church.contact_phone` vs `church.pastor_phone`. Match the regional table's existing convention for consistency. The `churchId` prop receives `church.church_code` (pre-existing papercut — works; do not fix in 27C).
+- **Sender-role extension (new gap surfaced by Step 0):** the `sendReminder` action's `SenderRole` union is `'NATIONAL' | 'REGIONAL'` — a `PASTORATE_PASTOR` sender cannot be represented. Extend:
+  - `lib/actions/sms-actions.ts` — `type SenderRole = 'NATIONAL' | 'REGIONAL' | 'PASTORATE'` + add `'PASTORATE'` case in `getSenderLabel` → `"the Maranatha Pastorate Office"`
+  - `components/dashboard/send-reminder-button.tsx` — widen the `senderRole` prop type the same way
+  - All existing callers pass `'NATIONAL'` or `'REGIONAL'` — unchanged. Only the new pastorate call site uses `'PASTORATE'`.
 - `components/regional/regional-dashboard-client.tsx` — add a **"Pastorates"** tab alongside `Churches` and `My Deletion Requests` (per 20.6.2 unified-header pattern — explicit `flex flex-col` on `<Tabs>`, default pill-track variant). **`keepMounted` only on the churches panel** (existing sort/pagination state) — no `keepMounted` on the new tab (no state to preserve).
 - Tab content: list of pastorates in the region. Columns: pastorate name, pastor name (`User.role='PASTORATE_PASTOR'` joined via `User.pastorate_id`), pastor phone, church count, aggregate outstanding, "Send SMS" action.
 - `lib/actions/regional-actions.ts`:
@@ -169,13 +178,13 @@ Each guard must return cleanly (redirect or `{ error: 'Forbidden' }`), never cra
 - **Packages:** none new. Icons (`IconLayoutDashboard`, `IconCreditCard`, `IconFileText`) already imported in `app-sidebar.tsx`.
 - **Env vars:** none new.
 
-### Step 0 — Pre-flight reads (do this first, before Step 1)
+### Step 0 — Pre-flight reads (COMPLETED 2026-12-19)
 
-Read these three files, one per message, paste to confirm shape before any code:
+Reads complete. Findings locked in:
 
-1. `lib/auth/current-user.ts` — confirm `getCurrentDbUser()` return shape; whether `pastorate` relation is included
-2. `lib/utils/report-scope.ts` — confirm the exact return clause shapes of `buildChurchWhere` / `buildPaymentWhere` at each tier (so the pastorate branch mirrors them)
-3. `components/dashboard/send-reminder-button.tsx` — confirm phone target (`contact_phone` vs `pastor_phone`) and prop names
+1. **`lib/auth/current-user.ts`** — `getCurrentDbUser(): Promise<User | null>` — bare `User`, no relations. `findFirst` with OR across `id` / `google_workspace_id` / `email`, `cache()`-wrapped. **No change to helper.** Pastorate name fetched separately in the action.
+2. **`lib/utils/report-scope.ts`** — `FAIL_CLOSED_ID` (`00000000-0000-0000-0000-000000000000`) is the defensive fallback idiom. Inline string comparisons (`dbUser.role === 'REGIONAL_CHAIRMAN' || ...`) present in three functions — folded into the §2 cleanup. Return clause shapes as assumed (`{ deleted_at: null }` at National, `{ church: { region_id } }` at Regional, `{ church_id }` at Local).
+3. **`components/dashboard/send-reminder-button.tsx`** — `phone` is caller-supplied (caller picks `contact_phone` vs `pastor_phone`); `churchId` prop receives `church.church_code` (papercut — leave). **New gap surfaced:** `senderRole` union is `'NATIONAL' | 'REGIONAL'` — extended per §7.
 
 ### Files to create
 
@@ -190,28 +199,30 @@ Read these three files, one per message, paste to confirm shape before any code:
 ### Files to modify
 
 1. `lib/auth/roles.ts` — `PASTORATE_ROLES` + `isPastorateLevel`
-2. `lib/utils/report-scope.ts` — `buildChurchWhere` + `buildPaymentWhere` branches
-3. `app/dashboard/page.tsx` — redirect + error-state guard
-4. `components/layout/app-sidebar.tsx` — sidebar branch
-5. `components/layout/site-header.tsx` — N-view Context Switcher
-6. `app/dashboard/layout.tsx` — pass `hasPastorateAssignment` prop
-7. `components/regional/regional-dashboard-client.tsx` — Pastorates tab
-8. `lib/actions/regional-actions.ts` — `getPastoratesForRegion`, `sendPastorateReminder`
-9. `components/users/pre-provision-user-dialog.tsx` — re-enable PASTORATE_PASTOR
-10. `app/dashboard/regions/[slug]/page.tsx` — Pastorates section
-11. `components/churches/create-church-dialog.tsx` — Pastorate selector
-12. `components/churches/edit-church-dialog.tsx` — Pastorate selector
-13. `components/churches/church-table.tsx` — Pastorate column
-14. `components/regional/regional-table.tsx` — Pastorate column
-15. `context/architecture.md`, `context/progress-tracker.md`, `context/specs/00-build-plan.md`
+2. `lib/actions/sms-actions.ts` — `SenderRole` union extended with `'PASTORATE'` + `getSenderLabel` case
+3. `components/dashboard/send-reminder-button.tsx` — widen `senderRole` prop type
+4. `lib/utils/report-scope.ts` — `buildChurchWhere` + `buildPaymentWhere` pastorate branches + inline-string-to-predicate fold-in
+5. `app/dashboard/page.tsx` — redirect + error-state guard
+6. `components/layout/app-sidebar.tsx` — sidebar branch
+7. `components/layout/site-header.tsx` — N-view Context Switcher
+8. `app/dashboard/layout.tsx` — pass `hasPastorateAssignment` prop
+9. `components/regional/regional-dashboard-client.tsx` — Pastorates tab
+10. `lib/actions/regional-actions.ts` — `getPastoratesForRegion`, `sendPastorateReminder`
+11. `components/users/pre-provision-user-dialog.tsx` — re-enable PASTORATE_PASTOR
+12. `app/dashboard/regions/[slug]/page.tsx` — Pastorates section
+13. `components/churches/create-church-dialog.tsx` — Pastorate selector
+14. `components/churches/edit-church-dialog.tsx` — Pastorate selector
+15. `components/churches/church-table.tsx` — Pastorate column
+16. `components/regional/regional-table.tsx` — Pastorate column
+17. `context/architecture.md`, `context/progress-tracker.md`, `context/specs/00-build-plan.md`
 
 ### Step-by-step execution order
 
 Each step is one message. One command or one file per message. Full-file delivery for files with >1 change block. One verification per command. Nothing runs automatically.
 
-0. **Pre-flight reads** — 3 files (one per message). Do not author code until all three confirmed.
-1. `lib/auth/roles.ts` — predicate + `PASTORATE_ROLES`. Verify `npx tsc --noEmit`.
-2. `lib/utils/report-scope.ts` — branches per §2 + defensive guard. Verify via targeted grep (`git grep -n "isPastorateLevel" lib/utils/report-scope.ts` returns 2 hits).
+0. ~~Pre-flight reads~~ — **COMPLETE** (findings locked into §"Step 0" above).
+1. `lib/auth/roles.ts` — predicate + `PASTORATE_ROLES`. **Fold-in:** `lib/actions/sms-actions.ts` — `SenderRole` union + `getSenderLabel` case; `components/dashboard/send-reminder-button.tsx` — prop type widen. Verify `npx tsc --noEmit`.
+2. `lib/utils/report-scope.ts` — pastorate branches (per §2 with `FAIL_CLOSED_ID`) + inline-string-to-predicate fold-in. Verify `git grep -n "isPastorateLevel" lib/utils/report-scope.ts` returns 2 hits.
 3. `app/dashboard/page.tsx` — redirect + error guard. Verify `git grep -n "/dashboard/pastorate" app/dashboard/page.tsx` returns 1 hit.
 4. `components/layout/app-sidebar.tsx` — sidebar branch.
 5. `components/layout/site-header.tsx` + `app/dashboard/layout.tsx` — Context Switcher N-view.
@@ -224,7 +235,7 @@ Each step is one message. One command or one file per message. Full-file deliver
 12. Docs — `architecture.md`, `progress-tracker.md`, `00-build-plan.md`.
 13. Closing gate — `npx tsc --noEmit`, `npm run lint`, `npm run build`.
 
-**Commit cadence:** commits per step group, not one big commit — e.g., `feat(27c): role predicate + scope helpers`, `feat(27c): pastorate dashboard`, `feat(27c): regional pastorates tab`. Step 13 gate must pass before final push.
+**Commit cadence:** commits per step group, not one big commit — e.g., `feat(27c): role predicate + SenderRole + scope helpers`, `feat(27c): pastorate dashboard`, `feat(27c): regional pastorates tab`. Step 13 gate must pass before final push.
 
 ## Verification Checklist
 
@@ -232,9 +243,11 @@ Each step is one message. One command or one file per message. Full-file deliver
 - [ ] `isPastorateLevel('PASTORATE_PASTOR')` → `true`; `isPastorateLevel('LOCAL_PASTOR')` → `false`; `isPastorateLevel(null)` → `false`
 - [ ] `buildChurchWhere(pastorateUser)` returns `{ pastorate_id: dbUser.pastorate_id, deleted_at: null }`
 - [ ] `buildPaymentWhere(pastorateUser)` returns `{ church: { pastorate_id: dbUser.pastorate_id } }` — no `deleted_at` filter on the church relation
-- [ ] **G3 defensive:** `buildChurchWhere({ role: 'PASTORATE_PASTOR', pastorate_id: null })` returns `{ id: '__never_matches__' }` — never falls through to National
-- [ ] **G3 defensive:** `buildPaymentWhere({ role: 'PASTORATE_PASTOR', pastorate_id: null })` returns `{ id: '__never_matches__' }`
+- [ ] **G3 defensive:** `buildChurchWhere({ role: 'PASTORATE_PASTOR', pastorate_id: null })` returns `{ pastorate_id: FAIL_CLOSED_ID, deleted_at: null }` — never falls through to National
+- [ ] **G3 defensive:** `buildPaymentWhere({ role: 'PASTORATE_PASTOR', pastorate_id: null })` returns `{ church: { pastorate_id: FAIL_CLOSED_ID } }`
 - [ ] A National user sees all churches; a Regional user sees region churches; a `PASTORATE_PASTOR` sees pastorate churches; a `LOCAL_PASTOR` sees only their church
+- [ ] Inline string checks in `report-scope.ts` converted — `git grep -n "role === 'REGIONAL_CHAIRMAN'" lib/utils/report-scope.ts` returns 0 hits
+- [ ] `SenderRole` union widened — `git grep -n "'PASTORATE'" lib/actions/sms-actions.ts` returns the union + `getSenderLabel` case
 
 **Invariant 2 (main fix):**
 - [ ] A `PASTORATE_PASTOR` (with `pastorate_id` set) hitting `/dashboard` is redirected to `/dashboard/pastorate` — no National content rendered
@@ -246,9 +259,9 @@ Each step is one message. One command or one file per message. Full-file deliver
 - [ ] `/dashboard/pastorate` renders for a `PASTORATE_PASTOR` with `pastorate_id` set
 - [ ] KPI cards show correct totals for the pastorate's churches
 - [ ] Church table lists only churches with `pastorate_id = dbUser.pastorate_id`
-- [ ] Send Reminder per row fires SMS to the church's phone (confirmed via Step 0 read of `send-reminder-button.tsx`)
+- [ ] Send Reminder per row fires SMS to the church's phone (caller-supplied prop — matches regional table convention) with `senderRole='PASTORATE'` → SMS body reads "from the Maranatha Pastorate Office"
 - [ ] Sidebar shows "Pastorate Dashboard", "Pastorate Payments", "Reports" only
-- [ ] Header displays the pastorate name (from `dbUser.pastorate?.name` or a separate fetch — per Step 0 read)
+- [ ] Header displays the pastorate name (fetched via `prisma.pastorate.findUnique` in `getPastorateDashboardData` — not via `dbUser.pastorate` which doesn't exist on bare User)
 
 **Context Switcher:**
 - [ ] For a `NATIONAL_TREASURER` with `pastorate_id` set — switcher shows National + Pastorate options

@@ -100,7 +100,10 @@ export function RegionalTable({
     id: church.id,
     church_code: church.church_code,
     church_name: church.church_name,
+    region_id: church.region_id,
     region: { name: regionName },
+    pastorate_id: church.pastorate_id,
+    pastorate_name: church.pastorate_name,
     pastor_name: church.pastor_name,
     pastor_phone: church.pastor_phone,
     treasurer_name: church.treasurer_name,
@@ -120,8 +123,8 @@ export function RegionalTable({
     const sortableItems = [...churches]
     if (sortConfig !== null) {
       sortableItems.sort((a, b) => {
-        const aValue = a[sortConfig.key]
-        const bValue = b[sortConfig.key]
+        const aValue = a[sortConfig.key] || ''
+        const bValue = b[sortConfig.key] || ''
         if (aValue < bValue) return sortConfig.direction === 'asc' ? -1 : 1
         if (aValue > bValue) return sortConfig.direction === 'asc' ? 1 : -1
         return 0
@@ -164,6 +167,7 @@ export function RegionalTable({
     return rowsToExport.map(c => ({
       'Church Code': c.church_code,
       'Church Name': c.church_name,
+      'Pastorate': c.pastorate_name || '',
       'Pastor': c.pastor_name,
       'Treasurer': c.treasurer_name,
       'Annual Paid': c.annualPaid,
@@ -351,6 +355,14 @@ export function RegionalTable({
                 Church <ArrowUpDown className="h-3 w-3" />
               </div>
             </TableHead>
+            <TableHead
+              className="cursor-pointer hover:bg-muted text-paragraph-small font-medium text-muted-foreground"
+              onClick={() => requestSort('pastorate_name')}
+            >
+              <div className="flex items-center gap-xs">
+                Pastorate <ArrowUpDown className="h-3 w-3" />
+              </div>
+            </TableHead>
             <TableHead className="text-paragraph-small font-medium text-muted-foreground">Pastor</TableHead>
             <TableHead className="text-paragraph-small font-medium text-muted-foreground">Treasurer</TableHead>
 
@@ -378,7 +390,7 @@ export function RegionalTable({
         <TableBody>
           {paginatedData.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={8} className="text-center py-12 text-paragraph-small text-muted-foreground">
+              <TableCell colSpan={9} className="text-center py-12 text-paragraph-small text-muted-foreground">
                 No churches found matching your filters.
               </TableCell>
             </TableRow>
@@ -415,6 +427,9 @@ export function RegionalTable({
                         </Badge>
                       )}
                     </div>
+                  </TableCell>
+                  <TableCell className="text-paragraph-small text-muted-foreground">
+                    {church.pastorate_name || '—'}
                   </TableCell>
                   <TableCell>
                     <div className="text-foreground text-paragraph-small">

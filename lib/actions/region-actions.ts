@@ -26,9 +26,6 @@ export async function getRegionsWithStats() {
   try {
     const regions = await prisma.region.findMany({
       include: {
-        // Unit 20.6.1: Phase A sweep gap - this action was missing from the
-        // original 20.6a list. Soft-deleted churches must not appear in
-        // counts, totals, or compliance numerators/denominators.
         churches: {
           where: { deleted_at: null },
           include: { payments: true },
@@ -42,8 +39,6 @@ export async function getRegionsWithStats() {
     return regions.map((region) => {
       let compliantChurches = 0
       let totalCollected = 0
-      // Unit 20.6.1: active-only denominator. `churchCount` stays for the
-      // response shape (total churches including defunct, for display).
       let activeChurchCount = 0
       const churchCount = region.churches.length
 
@@ -51,12 +46,6 @@ export async function getRegionsWithStats() {
         const totalPaid = church.payments.reduce((sum, p) => sum + Number(p.amount_paid), 0)
         totalCollected += totalPaid
 
-        // Unit 20.6.1: strict-bucket compliance via isChurchCompliant.
-        // Pre-18.2 combined-totals rule over-counted churches whose annual
-        // bucket alone covered total expected (e.g., double annual paid,
-        // monthly overdue). Payments here are loaded without allocations,
-        // so the helper falls back to payment_type - same as the previous
-        // pre-18.2 fallback logic.
         const compliance = isChurchCompliant(
           {
             created_at: church.created_at,
@@ -98,7 +87,6 @@ export async function getRegionStats() {
     const regions = await prisma.region.findMany({
       include: {
         churches: {
-          // Unit 20.6.1: Phase A sweep gap fix.
           where: { deleted_at: null },
           include: { payments: { where: { status: 'Paid' } } },
         },
@@ -124,7 +112,6 @@ export async function getRegionStats() {
       let regionCollectedMonthly = 0
       let regionExpectedAnnual = 0
       let regionExpectedMonthly = 0
-      // Unit 20.6.1: active-only denominator.
       let activeChurchCount = 0
 
       region.churches.forEach((church) => {
@@ -138,9 +125,6 @@ export async function getRegionStats() {
         regionExpectedAnnual += expectedAnnual
         regionExpectedMonthly += expectedMonthly
 
-        // Unit 20.6.1: strict-bucket compliance via isChurchCompliant.
-        // Pre-18.2 combined-totals rule over-counted. Payments loaded
-        // without allocations, so fallback path applies.
         const compliance = isChurchCompliant(
           {
             created_at: church.created_at,
@@ -169,7 +153,6 @@ export async function getRegionStats() {
       totalArrearsMonthly += regionArrearsMonthly
       totalArrears += (regionArrearsAnnual + regionArrearsMonthly)
 
-      // Unit 20.6.1: active-only denominator.
       const compliancePct = activeChurchCount > 0 ? (compliantChurches / activeChurchCount) * 100 : 0
       totalCompliancePct += compliancePct
 
@@ -210,12 +193,12 @@ export async function getSingleRegionStats(regionId: string) {
       where: { id: regionId },
       include: {
         churches: {
-          // Unit 20.6.1: Phase A sweep gap fix.
           where: { deleted_at: null },
           include: {
-            payments: { include: { allocations: true } }
-          }
-        }
+            pastorate: { select: { name: true } },
+            payments: { include: { allocations: true } },
+          },
+        },
       },
     })
 
@@ -232,7 +215,6 @@ export async function getSingleRegionStats(regionId: string) {
     let totalCollectedAnnual = 0
     let totalCollectedMonthly = 0
 
-    // GROSS ARREARS ACCUMULATORS
     let outstanding = 0
     let outstandingAnnual = 0
     let outstandingMonthly = 0
@@ -244,7 +226,6 @@ export async function getSingleRegionStats(regionId: string) {
     let compliantChurches = 0
     let partialChurches = 0
     let overdueChurches = 0
-    // Unit 20.6.1: active-only denominator.
     let activeChurchCount = 0
 
     const churchesData = region.churches.map((church) => {
@@ -289,13 +270,10 @@ export async function getSingleRegionStats(regionId: string) {
 
       if (expectedAnnual === 0 && annualPaid === 0) annualStatus = 'N/A'
 
-      // Unit 20.6.1: strict-bucket compliance. Pre-18.2 combined-totals rule
-      // over-counted churches whose annual bucket alone covered total expected.
       let overallStatus: 'Paid' | 'Partial' | 'Overdue' = 'Partial'
       if (annualStatus === 'Paid' && monthlyStatus === 'Paid') overallStatus = 'Paid'
       else if (annualStatus === 'Overdue' && monthlyStatus === 'Overdue') overallStatus = 'Overdue'
 
-      // Unit 20.6.1: defunct churches excluded from compliance counters.
       if (!church.is_defunct) {
         activeChurchCount++
         if (overallStatus === 'Paid') compliantChurches++
@@ -303,7 +281,6 @@ export async function getSingleRegionStats(regionId: string) {
         else overdueChurches++
       }
 
-      // GROSS ARREARS CALCULATION (Per Church)
       outstanding += Math.max(0, churchExpectedToday - churchTotalPaid)
       outstandingAnnual += Math.max(0, expectedAnnual - annualPaid)
       outstandingMonthly += Math.max(0, expectedMonthly - monthlyPaid)
@@ -317,6 +294,9 @@ export async function getSingleRegionStats(regionId: string) {
         id: church.id,
         church_code: church.church_code,
         church_name: church.church_name,
+        region_id: church.region_id,
+        pastorate_id: church.pastorate_id,
+        pastorate_name: church.pastorate?.name ?? null,
         pastor_name: church.pastor_name,
         pastor_phone: church.pastor_phone,
         treasurer_name: church.treasurer_name,
@@ -337,7 +317,6 @@ export async function getSingleRegionStats(regionId: string) {
       }
     })
 
-    // Unit 20.6.1: active-only denominator.
     const compliancePct = activeChurchCount > 0 ? (compliantChurches / activeChurchCount) * 100 : 0
     const thisMonthCollected = thisMonthCollectedAnnual + thisMonthCollectedMonthly
     const thisMonthCollectionPct = thisMonthExpected > 0 ? (thisMonthCollected / thisMonthExpected) * 100 : 0
@@ -347,10 +326,7 @@ export async function getSingleRegionStats(regionId: string) {
       chairmanName: region.chairman_name,
       totalCollected, totalCollectedAnnual, totalCollectedMonthly,
       totalExpectedAnnual, totalExpectedMonthly, totalExpected,
-
-      // Gross Arrears
       outstanding, outstandingAnnual, outstandingMonthly,
-
       thisMonthCollectedAnnual, thisMonthCollectedMonthly, thisMonthExpected, thisMonthCollectionPct,
       compliancePct, compliantChurches, partialChurches, overdueChurches,
       churches: churchesData,
@@ -371,7 +347,6 @@ export async function createRegion(formData: FormData) {
   if (!validated.success) return { error: validated.error.issues[0].message }
 
   try {
-    // RBAC GUARD
     await verifyOperationsAccess()
 
     const newRegion = await prisma.region.create({ data: validated.data })
@@ -381,10 +356,10 @@ export async function createRegion(formData: FormData) {
       entity: 'Region',
       entityId: newRegion.id,
       beforeData: null,
-      afterData: { 
-        name: newRegion.name, 
-        chairman_name: newRegion.chairman_name, 
-        contact_phone: newRegion.contact_phone 
+      afterData: {
+        name: newRegion.name,
+        chairman_name: newRegion.chairman_name,
+        contact_phone: newRegion.contact_phone
       },
     })
 
@@ -406,30 +381,29 @@ export async function updateRegion(id: string, formData: FormData) {
   if (!validated.success) return { error: validated.error.issues[0].message }
 
   try {
-    // RBAC GUARD
     await verifyOperationsAccess()
 
     const beforeRegion = await prisma.region.findUnique({ where: { id } })
     if (!beforeRegion) return { error: 'Region not found.' }
 
-    const updatedRegion = await prisma.region.update({ 
-      where: { id }, 
-      data: validated.data 
+    const updatedRegion = await prisma.region.update({
+      where: { id },
+      data: validated.data
     })
 
     await logAudit({
       action: 'REGION_UPDATED',
       entity: 'Region',
       entityId: id,
-      beforeData: { 
-        name: beforeRegion.name, 
-        chairman_name: beforeRegion.chairman_name, 
-        contact_phone: beforeRegion.contact_phone 
+      beforeData: {
+        name: beforeRegion.name,
+        chairman_name: beforeRegion.chairman_name,
+        contact_phone: beforeRegion.contact_phone
       },
-      afterData: { 
-        name: updatedRegion.name, 
-        chairman_name: updatedRegion.chairman_name, 
-        contact_phone: updatedRegion.contact_phone 
+      afterData: {
+        name: updatedRegion.name,
+        chairman_name: updatedRegion.chairman_name,
+        contact_phone: updatedRegion.contact_phone
       },
     })
 

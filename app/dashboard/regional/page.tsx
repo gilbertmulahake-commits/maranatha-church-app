@@ -1,23 +1,23 @@
 import { Suspense } from 'react'
 import { connection } from 'next/server'
 import { redirect } from 'next/navigation'
-import { getRegionalStats } from '@/lib/actions/regional-actions'
+import { getRegionalStats, getPastoratesForRegion } from '@/lib/actions/regional-actions'
 import {
   getPendingDeletionsForMyRegion,
   getMyChurchDeletionRequests,
 } from '@/lib/actions/church-deletion-request-actions'
 import { RegionalDashboardClient } from '@/components/regional/regional-dashboard-client'
 import { Skeleton } from '@/components/ui/skeleton'
-
 import { KpiGrid } from '@/components/ui/kpi-grid'
 
 async function RegionalContent() {
   await connection()
 
-  const [stats, pendingDeletions, myDeletionRequests] = await Promise.all([
+  const [stats, pendingDeletions, myDeletionRequests, pastorates] = await Promise.all([
     getRegionalStats(),
     getPendingDeletionsForMyRegion(),
     getMyChurchDeletionRequests(),
+    getPastoratesForRegion(),
   ])
 
   if ('error' in stats) {
@@ -38,6 +38,7 @@ async function RegionalContent() {
         userRole="REGIONAL"
         pendingDeletions={pendingDeletions}
         myDeletionRequests={myDeletionRequests}
+        pastorates={pastorates}
       />
     </div>
   )
