@@ -147,7 +147,7 @@ function LoginForm() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@maranatha.org"
+                placeholder="name@maranathafaithassemblies-ke.org"
                 className="h-10 bg-card"
               />
             </div>
