@@ -1,6 +1,6 @@
 import { inngest } from './client'
 import { prisma } from '@/lib/prisma'
-import { getPostmarkClient, POSTMARK_FROM_EMAIL } from '@/lib/email/postmark'
+import { getPostmarkClient, getPostmarkFromEmail } from '@/lib/email/postmark'
 import { renderEmail } from '@/lib/email/render'
 import { ReceiptEmail } from '@/lib/email/templates/receipt'
 import { StatementEmail } from '@/lib/email/templates/statement'
@@ -42,7 +42,7 @@ async function processOne(outboxId: string) {
       }
 
       await getPostmarkClient().sendEmail({
-        From: POSTMARK_FROM_EMAIL,
+        From: getPostmarkFromEmail(),
         To: payload.to,
         Subject: subject,
         HtmlBody: html,
@@ -237,7 +237,7 @@ export const processBroadcastBatch = inngest.createFunction(
   {
     id: 'process-broadcast-batch',
     retries: 3,
-    concurrency: { limit: 10 },
+    concurrency: { limit: 5 },
     triggers: { event: 'broadcast/batch' },
   },
   async ({ event }) => {
@@ -300,7 +300,7 @@ export const processBroadcastBatch = inngest.createFunction(
         escapeHtml(salutation)
       )
       payloads.push({
-        From: POSTMARK_FROM_EMAIL,
+        From: getPostmarkFromEmail(),
         To: r.email,
         Subject: campaign.subject,
         HtmlBody: html,
