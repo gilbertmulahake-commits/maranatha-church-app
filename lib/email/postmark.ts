@@ -25,5 +25,22 @@ export function getPostmarkClient(): ServerClient {
   return _client
 }
 
-export const POSTMARK_FROM_EMAIL =
-  process.env.POSTMARK_FROM_EMAIL || 'receipts@maranatha.org'
+/**
+ * Resolve the outbound From address (Unit 27E, decision 8).
+ *
+ * Fail-closed: no hardcoded fallback sender. Both the transactional
+ * (`outbound`) and broadcast (`broadcast`) send paths read this — one
+ * env var, both streams. The value is read at CALL time, not module load
+ * time — `next build` evaluates top-level module code without the
+ * production env vars present, and a top-level read would throw during
+ * the build.
+ */
+export function getPostmarkFromEmail(): string {
+  const from = process.env.POSTMARK_FROM_EMAIL?.trim()
+  if (!from) {
+    throw new Error(
+      'POSTMARK_FROM_EMAIL is not set. Configure it in your environment (local .env or Vercel).'
+    )
+  }
+  return from
+}

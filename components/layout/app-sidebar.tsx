@@ -156,7 +156,7 @@ export function AppSidebar({
   const displayName = [firstName, lastName].filter(Boolean).join(' ')
   const user = {
     name: displayName || userEmail?.split('@')[0] || 'User',
-    email: userEmail || 'user@maranatha.org',
+    email: userEmail || 'user@maranathafaithassemblies-ke.org',
     avatar: profilePhotoUrl || undefined,
     role: role || 'CHURCH_TREASURER',
   }
