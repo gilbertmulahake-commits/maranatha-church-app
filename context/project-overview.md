@@ -57,7 +57,7 @@ A real-time financial and administrative management system for Maranatha Faith A
 - **Church Honorifics (Unit 27B.2):** `title` field on Profile Settings (`Rev. Dr.`, `Bishop`, `Pastor`, …) with datalist suggestions; also set at pre-provisioning. Used in email salutations and the Profile Information card.
 
 ### Access Control & User Management
-- **Layered Roles:** National (System Admin, Finance Admin, Operations Admin, National Treasurer, National Overseer, National Secretary), Regional (Chairman, Treasurer), Pastorate (Pastorate Pastor — schema/dialog ready, dashboard pending Unit 27C), and Local (Pastor, Church Treasurer) — each with a defined sidebar and mutation boundary. National Treasurer additionally holds Users management (Batch F) and Mock KCB (Batch G) per the 2026-12-17 client decision; National Secretary owns Communications (Unit 27B.2). `PASTORATE_PASTOR` is temporarily disabled in the Pre-Provision dialog until Unit 27C.
+- **Layered Roles:** National (System Admin, Finance Admin, Operations Admin, National Treasurer, National Overseer, National Secretary), Regional (Chairman, Treasurer), Pastorate (Pastorate Pastor — live since Unit 27C: `/dashboard/pastorate`, `isPastorateLevel` predicate, `buildChurchWhere` / `buildPaymentWhere` scoped to `User.pastorate_id` with `FAIL_CLOSED_ID` fallback — Invariant 2), and Local (Pastor, Church Treasurer) — each with a defined sidebar and mutation boundary. National Treasurer additionally holds Users management (Batch F) and Mock KCB (Batch G) per the 2026-12-17 client decision; National Secretary owns Communications (Unit 27B.2). `PASTORATE_PASTOR` is enabled in the Pre-Provision dialog with a required `pastorate_id` (Unit 27C Step 8).
 - **Separation of Duties:** Finance administration controls money; Operations administration controls registry and users. Neither can perform the other's function. The platform owner retains super-admin authority.
 - **Protected Accounts:** Vendor-owned accounts cannot be modified, demoted, or deactivated by any client user, and are hidden from the user list unless the viewer is also a system administrator.
 - **User Lifecycle:** Soft-deactivation, forced password reset, and auditable role changes.
@@ -74,7 +74,7 @@ A real-time financial and administrative management system for Maranatha Faith A
 
 ## Scope
 ### In Scope
-- Role-based access across National, Regional, and Local tiers, with server-enforced separation of duties.
+- Role-based access across National, Regional, Pastorate, and Local tiers, with server-enforced separation of duties.
 - Bank webhook intake (currently mocked; adapter layer ready for real sandbox credentials).
 - **KCB Buni API (Sandbox)** — STK Push initiation for KCB-issued paybills; production on Go-Live approval.
 - **Equity Jenga API (Sandbox)** — STK Push initiation and IPN confirmation for Equity-issued paybills; production on Live Onboarding approval.
@@ -94,7 +94,7 @@ A real-time financial and administrative management system for Maranatha Faith A
 - Admin-authored Solutions Bank rules (patterns learn automatically from resolutions only).
 - Scheduled digest emails and cron-driven escalation.
 - KCB and Equity **production** go-live (sandbox is in-scope; production is blocked on the banks' Go-Live / Live Onboarding approvals).
-- The optional Pastorate organisational layer (schema reserved, dormant).
+- **Pastorate layer** — no longer out of scope: live since Unit 27C (`Pastorate` model between Region and Church, `PASTORATE_PASTOR` role, `/dashboard/pastorate` tier dashboard).
 - Configurable fund categories (Annual/Monthly are fixed; a dynamic Fund table is planned).
 - Two-factor authentication.
 

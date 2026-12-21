@@ -10,7 +10,7 @@ Post-MVP — Phase 4 (Post-Deployment Enhancements).
 - **Unit 18.2.1 (Instrument Timeliness / Accuracy / Engagement score axes)** — **DEFERRED** pending client clarification (see `## Open Questions`).
 - **Unit 19c (STK Push adapters)** and **19d (go-live)** remain **BLOCKED** on sandbox credentials and bank Go-Live approvals.
 - **Unit 20.6b (Phase B — request workflow + approval queue)** — ✅ **COMPLETE + MERGED** (PR #62, `60b82fd`). Gate clean (`tsc`, `lint`, `build` 30/30). Unit 20.6 fully closed on `main`. See `## Completed` and `## Session Notes`.
-- **Current work:** Unit 27C (Pastorate Activation) — ✅ **COMPLETE** (2026-12-19). All 10 code steps + guard audit + doc-sync shipped. Gate: `tsc` clean, `lint` 0/0, `build` 37/37 pages (was 36; +1 for `/dashboard/pastorate`). PR `feat/27c-pastorate-activation` pending merge. **Next: 27B.2.1 (deferred, Finance Admin approval workflow) → 21/22 (Bank Sandbox, blocked) → polish.**
+- **Current work:** Unit 27C post-merge QA — ✅ **CLOSED** (2026-12-21). 5 Invariant 2 leaks found in Chunk 4b and fixed in `d3a4da8`; doc-sync in `1623554`. Gate: `tsc` clean, `lint` 0/0, `build` 37/37. **Next: 27E (Email alias + Postmark go-live switch) — spec pending.** Then 27D, then 27B.2.1 → 21/22 (Bank Sandbox, blocked) → polish.
 
 ## Completed
 - **Unit 01: Database Initialization** — Supabase + Prisma ORM (`@prisma/prisma7`). Schema: `Region`, `Church`, `Payment`, `RegionalScore`.
@@ -452,7 +452,7 @@ Update this table whenever a measurement changes — it is the living record of 
 "scales" means for this system right now.
 
 ## Session Notes
-- **Current Branch:** `main` at `b8635ad` (PR #74 Unit 27C Pastorate Activation merged).
+- **Current Branch:** `main` at `1623554` (27C post-merge QA closed — 5 Invariant 2 leaks fixed in `d3a4da8`, docs in `1623554`).
 - **Migration Head:** `20261217191702_add_broadcast_crm_and_titles` (advanced from `20261212013754_add_notification_outbox`). Local verified this session: 17 migrations, up to date. Production: applied during 27B.2 QA (QA ran against the production Supabase project); verify with `npx prisma7 migrate status` against production if uncertain.
 - **Production Backfill:** `UPDATE "Payment" SET source='Webhook' WHERE source IS NULL;` has been applied successfully to production (verified 18 Webhook, 2 Manual).
 - **AGENTS.md:** Updated to reflect 4 mandatory spec sections (Goal, Design, Implementation (including Dependencies), Verification) and standardized filename `project-overview.md`.
@@ -606,6 +606,8 @@ Update this table whenever a measurement changes — it is the living record of 
 - `/dashboard/regions/[slug]` — ungated National HQ view; gate → redirect `/dashboard/pastorate`
 
 All 5 committed together in `d3a4da8` (tsc clean, lint 0/0, build 37/37). Leak sweep 6–9 clean (`church-deletion-requests`, `reconciliation` ×5, `regional`, `settings/system`). National regression verified after restore SQL (NATIONAL_TREASURER: 11 churches, 4 regions, 40 · Ksh 232,510; CH003 + regions/northern render; QA Test Pastorate deleted). Restore SQL applied. Standing rule logged: gate-grep after every new role tier (code-standards.md).
+
+**27C post-merge QA — CLOSED (2026-12-21):** docs synced in `1623554` (Issue 6 + Issue 7 resolved, new-role-tier checklist added). QA chunks 1–4 all green, leak sweep 6–9 clean, National regression verified after restore SQL. Feature branch was already deleted post-merge. Gate 37/37.
 
 ## Deferred Workstreams (recorded 2026-12-17)
 
