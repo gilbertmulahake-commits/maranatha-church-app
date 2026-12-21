@@ -102,3 +102,26 @@ The following 13 vulnerabilities remain in the dependency tree after `npm audit 
 - **Trigger to fix (whichever fires first):** (a) any observed duplicate-email event in production; (b) the next broadcast-adjacent schema unit (e.g. 27B.2.1 Finance Admin approval workflow); (c) pre-go-live audit.
 - **Fix design:** add `retry_count Int @default(0)` to `BroadcastRecipient` + claim-on-update before the Postmark call — `updateMany({ where: { id: { in: recipientIds }, status: 'Pending' }, data: { status: 'Sending', retry_count: { increment: 1 } } })` → send only claimed recipients → mark `Sent`/`Failed` on response; revert `Sending → Pending` in the catch so Inngest retries can pick them up. Matches the `NotificationOutbox` retry-count pattern.
 - **Does not block 27B.2 QA:** sweep only fires when a campaign has been `Sending` with `Pending` recipients for 5+ minutes. Normal batches complete in seconds. Documented as a known limitation (not a deferral) — no silent data corruption, no user-facing impact under normal conditions.
+
+## Issue 6 — `/dashboard/payments` leaked all payments to PASTORATE_PASTOR (RESOLVED 2026-12-21)
+
+- **Status:** RESOLVED — fixed in `d3a4da8` (27C post-merge QA, Chunk 4b)
+- **Governing invariant:** `architecture.md` § 5 Invariant 2
+- **Actual:** as PASTORATE_PASTOR, `/dashboard/payments` showed 40 transactions · Ksh 232,510 (incl. CH003 Eastern) instead of the 3 transactions · Ksh 15,000 in their pastorate.
+- **Root cause:** `lib/actions/payment-actions.ts` used an inline `isRegionalLevel` branch with no PASTORATE_PASTOR / LOCAL branch → `whereClause = {}` → every payment in the system.
+- **Fix:** `getPayments()` now scopes via `buildPaymentWhere(dbUser)` (report-scope.ts single source of truth). After fix: 27 transactions · Ksh 135,010 (CH001 + CH002 only), matching the Pastorate Dashboard KPI.
+
+## Issue 7 — 4 National-tier pages leaked to PASTORATE_PASTOR (RESOLVED 2026-12-21)
+
+- **Status:** RESOLVED — fixed in `d3a4da8` (same session — 27C post-merge QA catch, Chunk 4b)
+- **Found:** 2026-12-21
+- **Governing invariant:** `architecture.md` § 5 Invariant 2
+- **Actual:** 4 National-tier pages had no tier gate or unscoped query — PASTORATE_PASTOR saw:
+  - `/dashboard/churches` — all 11 churches ("National Registry")
+  - `/dashboard/regions` — all 4 regions + full-system totals
+  - `/dashboard/churches/[code]` — any church detail incl. payment history (CH003 Eastern visible)
+  - `/dashboard/regions/[slug]` — region detail viewed as "National HQ" (5 Northern churches, full KPIs, pastor phone)
+- **Root cause:** pages predate the pastorate tier — no `isNationalLevel`/`isPastorateLevel` gate; `findUnique({ church_code })` unscoped in `churches/[code]`.
+- **Fix:** (a) `churches/page.tsx`, `regions/page.tsx`, `regions/[slug]/page.tsx` — gate at top of content component (after `await connection()`): `isNationalLevel` passes; Regional → `/dashboard/regional`; Pastorate → `/dashboard/pastorate`; else → `/dashboard/local`; (b) `churches/[code]/page.tsx` — `findUnique({ church_code })` → `findFirst({ church_code, ...buildChurchWhere(dbUser) })`; out-of-scope → `notFound()`.
+- **Verified:** as PASTORATE_PASTOR — payments 27 · Ksh 135,010; churches + regions redirect → `/dashboard/pastorate`; CH003 404; CH001 renders; regions/northern redirects. Leak sweep 6–9 clean: `/dashboard/church-deletion-requests`, `/dashboard/reconciliation` ×5, `/dashboard/regional`, `/dashboard/settings/system` all deny. National regression (as NATIONAL_TREASURER): 11 churches, 4 regions, 40 · Ksh 232,510, CH003 + regions/northern render.
+- **Standing rule:** after any new role tier lands, grep `git grep -n "isNationalLevel" app/dashboard` — enumerate every gate and confirm all National-tier pages are properly gated; also `git grep -n "prisma.church.findUnique\|prisma.payment.findMany" app/dashboard lib/actions` for unscoped queries. Logged in `code-standards.md` § "New role tier checklist".

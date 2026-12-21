@@ -286,3 +286,17 @@ If a pattern appears in 3+ files and a component exists for it, use the componen
 - **Webhook `/api/webhooks/postmark?token=<POSTMARK_WEBHOOK_SECRET>`:** timing-safe `node:crypto` `timingSafeEqual`; **fail-closed** — 500 if `POSTMARK_WEBHOOK_SECRET` unset; 403 on invalid token. Zod body. On Prisma `P1001` / `P1017` / `P2024` (transient DB) → **return 500 so Postmark retries**; otherwise 200 ack. Handles `HardBounce` (→ `Bounced` + `EmailOptOut` HardBounce), `SoftBounce` (→ `Bounced` only), `SpamComplaint` (→ `Failed` / `SpamComplaint` + `EmailOptOut` SpamComplaint). Idempotent via `EmailOptOut.upsert(update: {})` and `status = 'Sent'`-only matching.
 - **Zero-recipient campaigns** → `createBroadcastCampaign` marks `Completed` immediately and skips the Inngest fire.
 - **Known limitation (Issue 5)** — sweep can refire while a batch is in flight (no claim mechanism); duplicate emails possible under specific timing.
+
+### After adding a new role tier (Unit 27C lesson)
+
+Any new role tier (e.g. `PASTORATE_PASTOR`) is a scoping risk — pre-existing National-tier pages may have no gate, and any unscoped query leaks.
+
+**Required checks before considering the tier "live":**
+
+1. `git grep -n "isNationalLevel" app/dashboard` — enumerate every gate; confirm every National-tier page checks the new predicate
+2. `git grep -n "isRegionalLevel\|isLocalLevel\|isPastorateLevel" app/dashboard` — confirm every tier's pages are gated
+3. `git grep -n "prisma.church.findUnique\|prisma.payment.findMany\|prisma.church.findMany" app/dashboard lib/actions` — confirm each has a role scope (via `buildChurchWhere`/`buildPaymentWhere` or explicit check) or is genuinely self-scoped
+4. Enumerate the sidebar's National-tier items — every route in `app-sidebar.tsx` under `isNationalLevel(role)` must have a page-level gate (sidebar is UX, not the control)
+5. Route every unscoped query through `buildChurchWhere`/`buildPaymentWhere` — single source of truth (report-scope.ts)
+
+**Precedent:** 27C post-merge QA found 5 leaks — `/dashboard/payments`, `/dashboard/churches`, `/dashboard/regions`, `/dashboard/churches/[code]`, `/dashboard/regions/[slug]` — all pre-existing, all pre-dating the new tier. The sidebar was correctly gated (PASTORATE_PASTOR's sidebar showed 3 items only) — but typing URLs worked. Sidebar hides, page gates are the control.
