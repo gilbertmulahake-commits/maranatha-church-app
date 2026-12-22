@@ -28,6 +28,8 @@ export type InfoTooltipKey =
   | 'strictBucketIsolation'
   | 'bankAdapterMode'
   | 'managementSurfaces'
+  | 'scheduleAdherence'
+  | 'arrearsAging'
 
 export interface HelpEntry {
   title: string
@@ -53,6 +55,10 @@ export const INFO_TOOLTIPS: Record<InfoTooltipKey, string> = {
     `Annual (KES ${ANNUAL_FEE.toLocaleString('en-KE')}) and Monthly (KES ${MONTHLY_FEE.toLocaleString('en-KE')}) are independent ledgers. An overpayment in one never covers a shortfall in the other.`,
   bankAdapterMode:
     'Controls which bank API environment the system targets. Accepted values: mock (no external calls; simulated only), sandbox (test bank environments), live (production; real payments settle). Changing to live is a deployment decision, not a UI setting.',
+  scheduleAdherence:
+    'Collected divided by Expected-to-Date. Includes prepayments - amounts paid ahead for future periods - so it can exceed 100%.',
+  arrearsAging:
+    'Current unpaid balances aged by due date (month-end for Monthly, the due-through month-end for Annual), oldest first. Annual and Monthly aged separately.',
   managementSurfaces:
     'Shortcuts to existing management pages. Each link is visible only if your role can access the destination in the sidebar; permissions are enforced server-side.',
 }

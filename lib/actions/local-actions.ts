@@ -1,7 +1,7 @@
 'use server'
 
 import { prisma } from '@/lib/prisma'
-import { getPeriodStatus, getCreditPosition } from '@/lib/utils/financial'
+import { getChurchOverallStatus, getPeriodStatus, getCreditPosition } from '@/lib/utils/financial'
 import { getCurrentSession } from '@/lib/auth/current-user'
 
 export type LocalChurchStats = {
@@ -22,7 +22,7 @@ export type LocalChurchStats = {
   
   annualStatus: 'Paid' | 'Partial' | 'Overdue' | 'N/A'
   monthlyStatus: 'Paid' | 'Partial' | 'Overdue'
-  overallStatus: 'Paid' | 'Partial' | 'Overdue'
+  overallStatus: 'Paid' | 'Partial' | 'Overdue' | 'N/A'
   payments: {
     id: string
     transaction_id: string
@@ -98,9 +98,7 @@ export async function getLocalChurchStats(): Promise<LocalChurchStats | { error:
     
     const monthlyStatus = getPeriodStatus(monthlyPaid, expectedMonthly)
     
-    let overallStatus: 'Paid' | 'Partial' | 'Overdue' = 'Partial'
-    if (annualStatus === 'Paid' && monthlyStatus === 'Paid') overallStatus = 'Paid'
-    else if (annualStatus === 'Overdue' && monthlyStatus === 'Overdue') overallStatus = 'Overdue'
+        const overallStatus = getChurchOverallStatus(church, now)
 
     return {
       churchId: church.id,

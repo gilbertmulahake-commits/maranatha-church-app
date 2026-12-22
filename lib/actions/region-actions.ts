@@ -3,7 +3,7 @@
 import { prisma } from '@/lib/prisma'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-import { getExpectedUpToDate, getCreditBalance, getPeriodStatus, isChurchCompliant } from '@/lib/utils/financial'
+import { getChurchOverallStatus, getExpectedUpToDate, getNetOutstanding, getPeriodStatus, isChurchCompliant, sumApprovedWriteOffs } from '@/lib/utils/financial'
 import { logAudit } from '@/lib/actions/audit-actions'
 import { verifyOperationsAccess } from '@/lib/auth/guards'
 
@@ -28,7 +28,12 @@ export async function getRegionsWithStats() {
       include: {
         churches: {
           where: { deleted_at: null },
-          include: { payments: true },
+          include: {
+            payments: {
+              where: { status: 'Paid' },
+              include: { allocations: true },
+            },
+          },
         },
       },
       orderBy: { name: 'asc' },
@@ -52,7 +57,7 @@ export async function getRegionsWithStats() {
             payments: church.payments.map(p => ({
               amount_paid: p.amount_paid,
               payment_type: p.payment_type,
-              allocations: [],
+              allocations: p.allocations,
             })),
           },
           now
@@ -88,7 +93,12 @@ export async function getRegionStats() {
       include: {
         churches: {
           where: { deleted_at: null },
-          include: { payments: { where: { status: 'Paid' } } },
+          include: {
+            payments: {
+              where: { status: 'Paid' },
+              include: { allocations: true },
+            },
+          },
         },
       },
     })
@@ -131,7 +141,7 @@ export async function getRegionStats() {
             payments: church.payments.map(p => ({
               amount_paid: p.amount_paid,
               payment_type: p.payment_type,
-              allocations: [],
+              allocations: p.allocations,
             })),
           },
           now
@@ -196,7 +206,14 @@ export async function getSingleRegionStats(regionId: string) {
           where: { deleted_at: null },
           include: {
             pastorate: { select: { name: true } },
-            payments: { include: { allocations: true } },
+            payments: {
+              where: { status: 'Paid' },
+              include: { allocations: true },
+            },
+            write_offs: {
+              where: { status: 'Approved' },
+              select: { amount: true, status: true },
+            },
           },
         },
       },
@@ -219,13 +236,14 @@ export async function getSingleRegionStats(regionId: string) {
     let outstandingAnnual = 0
     let outstandingMonthly = 0
 
-    const thisMonthCollectedAnnual = 0
-    const thisMonthCollectedMonthly = 0
+    let thisMonthCollectedAnnual = 0
+    let thisMonthCollectedMonthly = 0
     let thisMonthExpected = 0
 
     let compliantChurches = 0
     let partialChurches = 0
     let overdueChurches = 0
+    let totalWrittenOff = 0
     let activeChurchCount = 0
 
     const churchesData = region.churches.map((church) => {
@@ -240,13 +258,23 @@ export async function getSingleRegionStats(regionId: string) {
         churchTotalPaid += amount
 
         if (p.allocations.length === 0) {
-          if (p.payment_type === 'Annual') annualPaid += amount
-          else monthlyPaid += amount
+          if (p.payment_type === 'Annual') {
+            annualPaid += amount
+            if (pDate >= startOfMonth) thisMonthCollectedAnnual += amount
+          } else {
+            monthlyPaid += amount
+            if (pDate >= startOfMonth) thisMonthCollectedMonthly += amount
+          }
         } else {
           p.allocations.forEach((a) => {
             const allocAmount = Number(a.amount)
-            if (a.allocation_type === 'Annual') annualPaid += allocAmount
-            else monthlyPaid += allocAmount
+            if (a.allocation_type === 'Annual') {
+              annualPaid += allocAmount
+              if (pDate >= startOfMonth) thisMonthCollectedAnnual += allocAmount
+            } else {
+              monthlyPaid += allocAmount
+              if (pDate >= startOfMonth) thisMonthCollectedMonthly += allocAmount
+            }
           })
         }
 
@@ -270,20 +298,23 @@ export async function getSingleRegionStats(regionId: string) {
 
       if (expectedAnnual === 0 && annualPaid === 0) annualStatus = 'N/A'
 
-      let overallStatus: 'Paid' | 'Partial' | 'Overdue' = 'Partial'
-      if (annualStatus === 'Paid' && monthlyStatus === 'Paid') overallStatus = 'Paid'
-      else if (annualStatus === 'Overdue' && monthlyStatus === 'Overdue') overallStatus = 'Overdue'
+      const overallStatus = getChurchOverallStatus(church, today)
 
       if (!church.is_defunct) {
         activeChurchCount++
         if (overallStatus === 'Paid') compliantChurches++
         else if (overallStatus === 'Partial') partialChurches++
-        else overdueChurches++
+        else if (overallStatus === 'Overdue') overdueChurches++
       }
 
-      outstanding += Math.max(0, churchExpectedToday - churchTotalPaid)
-      outstandingAnnual += Math.max(0, expectedAnnual - annualPaid)
-      outstandingMonthly += Math.max(0, expectedMonthly - monthlyPaid)
+      // Strict-bucket outstanding: gross per bucket, headline net of approved write-offs
+      const grossAnnualOut = Math.max(0, expectedAnnual - annualPaid)
+      const grossMonthlyOut = Math.max(0, expectedMonthly - monthlyPaid)
+      const writtenOff = sumApprovedWriteOffs(church.write_offs)
+      totalWrittenOff += writtenOff
+      outstanding += getNetOutstanding(grossAnnualOut + grossMonthlyOut, writtenOff)
+      outstandingAnnual += grossAnnualOut
+      outstandingMonthly += grossMonthlyOut
 
       if (churchTotalPaid > 0) {
         totalCollectedAnnual += annualPaid
@@ -306,8 +337,10 @@ export async function getSingleRegionStats(regionId: string) {
         annualStatus,
         monthlyStatus,
         amountPaid: churchTotalPaid,
-        outstanding: Math.max(0, churchExpectedToday - churchTotalPaid),
-        creditBalance: getCreditBalance(churchTotalPaid, churchExpectedToday),
+        outstanding: getNetOutstanding(
+          Math.max(0, expectedAnnual - annualPaid) + Math.max(0, expectedMonthly - monthlyPaid),
+          sumApprovedWriteOffs(church.write_offs)
+        ),
         annualCredit: Math.max(0, annualPaid - expectedAnnual),
         monthlyCredit: Math.max(0, monthlyPaid - expectedMonthly),
         annualPaid,
@@ -326,7 +359,7 @@ export async function getSingleRegionStats(regionId: string) {
       chairmanName: region.chairman_name,
       totalCollected, totalCollectedAnnual, totalCollectedMonthly,
       totalExpectedAnnual, totalExpectedMonthly, totalExpected,
-      outstanding, outstandingAnnual, outstandingMonthly,
+      outstanding, outstandingAnnual, outstandingMonthly, totalWrittenOff,
       thisMonthCollectedAnnual, thisMonthCollectedMonthly, thisMonthExpected, thisMonthCollectionPct,
       compliancePct, compliantChurches, partialChurches, overdueChurches,
       churches: churchesData,

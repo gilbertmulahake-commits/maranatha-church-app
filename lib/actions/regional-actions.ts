@@ -1,7 +1,7 @@
 'use server'
 
 import { prisma } from '@/lib/prisma'
-import { getExpectedUpToDate, getPeriodStatus } from '@/lib/utils/financial'
+import { getChurchOverallStatus, getExpectedUpToDate, getNetOutstanding, getPeriodStatus, isChurchCompliant, sumApprovedWriteOffs } from '@/lib/utils/financial'
 import { getCurrentDbUser } from '@/lib/auth/current-user'
 import { isRegionalLevel } from '@/lib/auth/roles'
 import { sendSms } from '@/lib/actions/sms-actions'
@@ -17,7 +17,7 @@ export type RegionalChurchData = {
   pastor_phone: string
   treasurer_name: string
   contact_phone: string
-  status: 'Paid' | 'Partial' | 'Overdue'
+  status: 'Paid' | 'Partial' | 'Overdue' | 'N/A'
   is_defunct: boolean
   annualStatus: 'Paid' | 'Partial' | 'Overdue' | 'N/A'
   monthlyStatus: 'Paid' | 'Partial' | 'Overdue'
@@ -43,6 +43,7 @@ export type RegionalStatsSuccess = {
   outstanding: number
   outstandingAnnual: number
   outstandingMonthly: number
+  totalWrittenOff: number
 
   thisMonthCollectedAnnual: number
   thisMonthCollectedMonthly: number
@@ -82,7 +83,14 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
           where: { deleted_at: null },
           include: {
             pastorate: { select: { name: true } },
-            payments: { include: { allocations: true } },
+            payments: {
+              where: { status: 'Paid' },
+              include: { allocations: true },
+            },
+            write_offs: {
+              where: { status: 'Approved' },
+              select: { amount: true, status: true },
+            },
           },
         },
       },
@@ -112,6 +120,7 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
     let compliantChurches = 0
     let partialChurches = 0
     let overdueChurches = 0
+    let totalWrittenOff = 0
     let activeChurchCount = 0
 
     const churchesData: RegionalChurchData[] = region.churches.map((church) => {
@@ -166,20 +175,23 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
 
       if (expectedAnnual === 0 && annualPaid === 0) annualStatus = 'N/A'
 
-      let overallStatus: 'Paid' | 'Partial' | 'Overdue' = 'Partial'
-      if (annualStatus === 'Paid' && monthlyStatus === 'Paid') overallStatus = 'Paid'
-      else if (annualStatus === 'Overdue' && monthlyStatus === 'Overdue') overallStatus = 'Overdue'
+      const overallStatus = getChurchOverallStatus(church, today)
 
       if (!church.is_defunct) {
         activeChurchCount++
         if (overallStatus === 'Paid') compliantChurches++
         else if (overallStatus === 'Partial') partialChurches++
-        else overdueChurches++
+        else if (overallStatus === 'Overdue') overdueChurches++
       }
 
-      outstanding += Math.max(0, churchExpectedToday - churchTotalPaid)
-      outstandingAnnual += Math.max(0, expectedAnnual - annualPaid)
-      outstandingMonthly += Math.max(0, expectedMonthly - monthlyPaid)
+      // Strict-bucket outstanding: gross per bucket, headline net of approved write-offs
+      const grossAnnualOut = Math.max(0, expectedAnnual - annualPaid)
+      const grossMonthlyOut = Math.max(0, expectedMonthly - monthlyPaid)
+      const writtenOff = sumApprovedWriteOffs(church.write_offs)
+      totalWrittenOff += writtenOff
+      outstanding += getNetOutstanding(grossAnnualOut + grossMonthlyOut, writtenOff)
+      outstandingAnnual += grossAnnualOut
+      outstandingMonthly += grossMonthlyOut
 
       if (churchTotalPaid > 0) {
         totalCollectedAnnual += annualPaid
@@ -202,7 +214,10 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
         annualStatus,
         monthlyStatus,
         amountPaid: churchTotalPaid,
-        outstanding: Math.max(0, churchExpectedToday - churchTotalPaid),
+        outstanding: getNetOutstanding(
+          Math.max(0, expectedAnnual - annualPaid) + Math.max(0, expectedMonthly - monthlyPaid),
+          sumApprovedWriteOffs(church.write_offs)
+        ),
         annualCredit: Math.max(0, annualPaid - expectedAnnual),
         monthlyCredit: Math.max(0, monthlyPaid - expectedMonthly),
         annualPaid,
@@ -221,7 +236,7 @@ export async function getRegionalStats(): Promise<RegionalStatsSuccess | Regiona
       chairmanName: region.chairman_name,
       totalCollected, totalCollectedAnnual, totalCollectedMonthly,
       totalExpectedAnnual, totalExpectedMonthly, totalExpected,
-      outstanding, outstandingAnnual, outstandingMonthly,
+      outstanding, outstandingAnnual, outstandingMonthly, totalWrittenOff,
       thisMonthCollectedAnnual, thisMonthCollectedMonthly, thisMonthExpected, thisMonthCollectionPct,
       compliancePct, compliantChurches, partialChurches, overdueChurches,
       churches: churchesData,
@@ -242,7 +257,16 @@ export async function getPastoratesForRegion(): Promise<RegionalPastorateRow[]> 
       include: {
         churches: {
           where: { deleted_at: null },
-          include: { payments: { include: { allocations: true } } },
+          include: {
+            payments: {
+              where: { status: 'Paid' },
+              include: { allocations: true },
+            },
+            write_offs: {
+              where: { status: 'Approved' },
+              select: { amount: true, status: true },
+            },
+          },
         },
       },
       orderBy: { name: 'asc' },
@@ -271,12 +295,13 @@ export async function getPastoratesForRegion(): Promise<RegionalPastorateRow[]> 
     return pastorates.map((p) => {
       let totalOutstanding = 0
       for (const church of p.churches) {
-        let churchPaid = 0
-        for (const pay of church.payments) {
-          churchPaid += Number(pay.amount_paid)
-        }
-        const { totalExpected } = getExpectedUpToDate(church.created_at, today)
-        totalOutstanding += Math.max(0, totalExpected - churchPaid)
+        const c = isChurchCompliant(church, today)
+        const grossAnnual = Math.max(0, c.expectedAnnual - c.annualPaid)
+        const grossMonthly = Math.max(0, c.expectedMonthly - c.monthlyPaid)
+        totalOutstanding += getNetOutstanding(
+          grossAnnual + grossMonthly,
+          sumApprovedWriteOffs(church.write_offs)
+        )
       }
       const pastor = pastorByPastorate.get(p.id)
       const pastorName = pastor

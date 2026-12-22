@@ -35,7 +35,7 @@
 ## Data and Storage
 - Use Prisma ORM for all database queries.
 - Metadata and relational data belong in Supabase (PostgreSQL).
-- **Financial constants:** Fee amounts, thresholds, and due-date boundaries live only in `lib/constants.ts`. Never inline these values in a server action, report, script, or UI string — import from `@/lib/constants`. Canonical examples: `ANNUAL_FEE`, `MONTHLY_FEE`, `ANNUAL_FEE_DUE_THROUGH_MONTH`, `FOUR_EYES_THRESHOLD`. **Exception:** `scripts/` may use relative imports (`../lib/constants`) because scripts run under `ts-node` / `node`, which do not resolve the `@/` alias.
+- **Financial constants:** Fee amounts, thresholds, and due-date boundaries live only in `lib/constants.ts`. Never inline these values in a server action, report, script, or UI string — import from `@/lib/constants`. Canonical examples: `ANNUAL_FEE`, `MONTHLY_FEE`, `ANNUAL_FEE_DUE_THROUGH_MONTH`, `FOUR_EYES_THRESHOLD`. **Unit 27F additions:** `ARREARS_AGING_BUCKET_1_DAYS` (30), `ARREARS_AGING_BUCKET_2_DAYS` (60), `ARREARS_AGING_BUCKET_3_DAYS` (90), `ARREARS_90PLUS_ESCALATION_PCT` (25), `DASHBOARD_TREND_MONTHS` (6), `DASHBOARD_WEEK_DAYS` (7). `ARREARS_CRITICAL_DAYS` (90) is NOT reused for aging — same value, different semantic (four-eyes critical-arrears threshold, consumed by reconciliation-actions); do not alias. **Exception:** `scripts/` may use relative imports (`../lib/constants`) because scripts run under `ts-node` / `node`, which do not resolve the `@/` alias.
 - **Atomic Transactions:** When a single action updates multiple tables (e.g., creating a payment record and updating a church status), use `prisma.$transaction` to ensure all changes succeed or fail together.
 - **Shared Types - Enumerate Producers Before Extending:** Types consumed by more than one server action frequently have two independent constructors. Adding a required field to such a type compiles on one producer and breaks the other at `tsc` time. Before extending a shared type, run `findstr /S /C:"<TypeName>" lib\actions\ components\ app\` and enumerate every producer. Precedent: `LocalChurchStats` (Unit 19), `RegionalChurchData` (Unit 20.6.1).
 
@@ -171,6 +171,8 @@ Never re-implement these — always use the component:
 | Report slug/title/description/visibleTo | `getReportBySlug` / `getReportsForRole` | `lib/utils/report-registry.ts` |
 | Role → report visibility bucket | `toReportRole` | `lib/auth/roles.ts` |
 | Compliance rule (Strict Bucket Isolation) | `isChurchCompliant` | `lib/utils/financial.ts` |
+| Overall compliance status (all surfaces) | `getChurchOverallStatus` | `lib/utils/financial.ts` |
+| Arrears aging (FIFO due-date) | `getAgingBuckets` | `lib/utils/financial.ts` |
 
 If a pattern appears in 3+ files and a component exists for it, use the component. Never re-inline.
 
@@ -266,10 +268,28 @@ If a pattern appears in 3+ files and a component exists for it, use the componen
 - The 40/30/20/10 Regional Incentive Score has one real axis (`compliancePct`) and three placeholder axes (`timelinessPct`, `reportingAccuracy`, `leadershipEngagement`).
 - Until Unit 18.2.1 instruments the placeholder axes, **never render them as measurements** in a report table. The dashboard leaderboard Score column header carries a `<Tooltip>` disclosing the limitation.
 
+### Canonical Financial Metric Definitions (Unit 27F)
+Single source of truth — apply everywhere; never re-derive in a report or component.
+1. **Expected (per ledger)** — `getExpectedUpToDate(church.created_at, now)` cumulative from creation. Never re-derive.
+2. **Current-year obligation target** — per church `max(0, getExpectedUpToDate(created, Dec 31 currentYear) - getExpectedUpToDate(created, Dec 31 priorYear))`, summed. Replaces the flat `activeChurchCount x 11000` formula (which ignored mid-year creations).
+3. **Collected (cash)** — sum of `Payment.amount_paid` where `payment_date` is in the period. Basis for the Hero and the Collection Trend in every range.
+4. **Collected (allocated, per ledger)** — sum of `PaymentAllocation.amount` by `allocation_type` across all payments (fallback `payment_type` when no allocations). Basis for the Bucket Health cards only — cumulative to date.
+5. **Gross outstanding** — per church `grossAnnual = max(0, expectedAnnual - annualPaid)`, `grossMonthly = max(0, expectedMonthly - monthlyPaid)`. Strict Bucket Isolation — never net across buckets.
+6. **Net outstanding (canonical outstanding)** — `getNetOutstanding(grossTotal, sumApprovedWriteOffs)` = `max(0, grossTotal - approvedWriteOffs)`. The Arrears Report Net Recoverable, Leaderboard Arrears, Action Center headline, Arrears Aging chart total.
+7. **Composite compliance status** — `getChurchOverallStatus(church, now)` (see Compliance — Overall Status below).
+8. **Aging buckets** — FIFO due-date aging of the current unpaid strict-bucket balance (see Arrears Aging below). Sum of Combined = net outstanding by construction.
+
 ### Arrears Aging — Single Implementation
 - `getAgingBuckets(church, ledger, now?)` in `lib/utils/financial.ts` is the **only** implementation of arrears aging (0-30 / 31-60 / 61-90 / 90+ day buckets).
-- Called by `dashboard-actions.ts` (`'Combined'` — with FIFO write-off reduction) and `report-actions.ts` → `getArrearsAgingReport` (`'Annual'` / `'Monthly'` — GROSS, no write-off reduction because `WriteOff` has no ledger attribution).
+- **Semantics (Unit 27F, Decision 1):** FIFO due-date aging of the current unpaid strict-bucket balance. Obligations are generated per ledger from creation through the current month — Monthly: `MONTHLY_FEE` each month, due on the **last calendar day** of that month; Annual: `ANNUAL_FEE` per year (creation year only if created on/before `ANNUAL_FEE_DUE_THROUGH_MONTH`), due on the **last day of `ANNUAL_FEE_DUE_THROUGH_MONTH`**. Paid totals are consumed oldest-due-first; each unpaid remainder is bucketed by ageDays = floor((now - dueDate) / 86400000) using `ARREARS_AGING_BUCKET_1/2/3_DAYS`. The current month obligation is not yet due and lands in 0–30, so **sum of buckets = expected - paid**.
+- `Annual` / `Monthly` return GROSS per-ledger buckets (no write-off reduction — `WriteOff` has no ledger attribution). `Combined` = bucket-wise sum then approved write-offs reduced FIFO (90+ to 61–90 to 31–60 to 0–30); **sum of Combined = net outstanding by construction** (`getNetOutstanding`).
+- Called by `dashboard-actions.ts` (`Combined`), `getPastoratesForRegion` / region actions, and `report-actions.ts` → `getArrearsAgingReport` (`Annual` / `Monthly`).
 - Do not re-implement bucket math in a new report. Extend `getAgingBuckets` if a new ledger mode is needed, but never inline.
+
+### Compliance — Overall Status (Unit 27F, Decision 7/11)
+- `getChurchOverallStatus(church, now): Paid | Partial | Overdue | N/A` in `lib/utils/financial.ts` is the **single source** for overall compliance classification on every status surface (dashboard snapshot, `getChurchStats`, `getChurches`, local / pastorate / regional / single-region actions, church detail page).
+- Built on `isChurchCompliant`. **N/A is checked FIRST** (expectedAnnual === 0 && expectedMonthly === 0 && annualPaid === 0 && monthlyPaid === 0) — never after the Paid check. Paid = both buckets Paid; Overdue = both Overdue; otherwise Partial.
+- The conjunction annualStatus === Paid && monthlyStatus === Paid exists only inside `lib/utils/financial.ts`.
 
 ### Email — Transactional (Postmark, `outbound` stream, Unit 27B.1)
 - **Recipient resolution (`queueReceiptNotifications`):** fetch all `is_active` users attached to the church (`church_id`), pick in JS — **CHURCH_TREASURER → LOCAL_PASTOR → any other attached user** (deterministic, ordered by `created_at asc`). Matrix-role aware — a National role who is also the church's pastor receives the receipt.

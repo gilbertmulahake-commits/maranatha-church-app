@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { AlertTriangle, ExternalLink, Trophy } from 'lucide-react'
 import Link from 'next/link'
+import { formatCurrency } from '@/lib/utils'
 
 const slugify = (text: string) => text.toLowerCase().replace(/\s+/g, '-')
 
@@ -30,14 +31,6 @@ interface RegionBreakdownDialogProps {
   region: RegionScore | null
   rank: number | null
   onClose: () => void
-}
-
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('en-KE', {
-    style: 'currency',
-    currency: 'KES',
-    maximumFractionDigits: 0,
-  }).format(amount)
 }
 
 export function RegionBreakdownDialog({ region, rank, onClose }: RegionBreakdownDialogProps) {

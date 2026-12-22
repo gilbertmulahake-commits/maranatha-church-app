@@ -1,6 +1,9 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { AlertTriangle, Clock } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { cn, formatCurrency } from '@/lib/utils'
+import { InfoTooltip } from '@/components/help/info-tooltip'
+import { INFO_TOOLTIPS } from '@/lib/help/content'
+import { ARREARS_90PLUS_ESCALATION_PCT } from '@/lib/constants'
 
 interface ArrearsAgingProps {
   aging0_30: number
@@ -8,10 +11,6 @@ interface ArrearsAgingProps {
   aging61_90: number
   aging90_plus: number
   totalActionRequired: number
-}
-
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 0 }).format(amount)
 }
 
 export function ArrearsAging({ aging0_30, aging31_60, aging61_90, aging90_plus, totalActionRequired }: ArrearsAgingProps) {
@@ -34,6 +33,7 @@ export function ArrearsAging({ aging0_30, aging31_60, aging61_90, aging90_plus, 
           <CardTitle className="flex items-center gap-2 text-heading-4 font-bold text-foreground">
             <Clock className="h-4 w-4 text-primary shrink-0" /> 
             <span className="truncate">Arrears Aging</span>
+            <InfoTooltip label="Arrears Aging" content={INFO_TOOLTIPS.arrearsAging} />
           </CardTitle>
           <span className="text-sm @[450px]/aging:text-base font-bold text-destructive whitespace-nowrap shrink-0 tabular-nums">
             {formatCurrency(total)}
@@ -70,7 +70,7 @@ export function ArrearsAging({ aging0_30, aging31_60, aging61_90, aging90_plus, 
               ))}
             </div>
 
-            {criticalPct > 25 && (
+            {criticalPct > ARREARS_90PLUS_ESCALATION_PCT && (
               <div className="mt-6 pt-4 border-t border-border/50 flex items-start gap-2">
                 <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
                 <p className="text-xs text-red-700 font-medium">

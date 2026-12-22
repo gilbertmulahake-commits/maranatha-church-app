@@ -1,7 +1,7 @@
 'use client'
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { 
+import {
   AreaChart,
   Area,
   XAxis,
@@ -12,16 +12,18 @@ import { TrendingUp } from 'lucide-react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
+import { cn, formatCurrency } from '@/lib/utils'
 import { ArrearsAging } from './arrears-aging'
+
+interface TrendPoint { label: string; amount: number }
 
 interface DashboardChartsProps {
   range: 'week' | 'month' | 'year' | 'all'
   setRange: (val: 'week' | 'month' | 'year' | 'all') => void
-  monthlyCollections: { name: string; amount: number }[]
-  weeklyCollections: { name: string; amount: number }[]
-  yearlyCollections: { name: string; amount: number }[]
-  allTimeCollections: { name: string; amount: number }[]
+  last7Days: TrendPoint[]
+  last6Months: TrendPoint[]
+  yearlyCollections: TrendPoint[]
+  allTimeCollections: TrendPoint[]
   aging0_30: number
   aging31_60: number
   aging61_90: number
@@ -36,20 +38,33 @@ const chartConfig = {
   },
 } satisfies ChartConfig
 
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('en-KE', { 
-    style: 'currency', 
-    currency: 'KES', 
-    maximumFractionDigits: 0 
-  }).format(amount)
+const RANGE_BUTTONS: { value: 'week' | 'month' | 'year' | 'all'; label: string }[] = [
+  { value: 'week', label: 'Last 7 Days' },
+  { value: 'month', label: 'Last 6 Months' },
+  { value: 'year', label: 'This Year' },
+  { value: 'all', label: 'All Time' },
+]
+
+const RANGE_LABEL: Record<'week' | 'month' | 'year' | 'all', string> = {
+  week: 'Last 7 Days',
+  month: 'Last 6 Months',
+  year: 'This Year',
+  all: 'All Time',
+}
+
+const RANGE_SUBTITLE: Record<'week' | 'month' | 'year' | 'all', string> = {
+  week: 'Collections over the last 7 days.',
+  month: '6-month rolling view of collections.',
+  year: 'Current year collections.',
+  all: 'Lifetime collection history.',
 }
 
 export function DashboardCharts({ 
   range,
   setRange,
-  monthlyCollections, 
-  weeklyCollections, 
-  yearlyCollections, 
+  last7Days,
+  last6Months,
+  yearlyCollections,
   allTimeCollections,
   aging0_30,
   aging31_60,
@@ -58,8 +73,8 @@ export function DashboardCharts({
   totalActionRequired,
 }: DashboardChartsProps) {
   const trendData = {
-    week: weeklyCollections,
-    month: monthlyCollections,
+    week: last7Days,
+    month: last6Months,
     year: yearlyCollections,
     all: allTimeCollections
   }[range]
@@ -83,70 +98,46 @@ export function DashboardCharts({
               </span>
             </div>
             <CardDescription className="text-xs @[450px]/card:text-sm">
-              {range === 'week' ? 'Current week collections.' : range === 'month' ? '6-month rolling view of collections.' : range === 'year' ? 'Current year collections.' : 'Lifetime collection history.'}
+              {RANGE_SUBTITLE[range]}
             </CardDescription>
           </div>
 
           <div className="hidden @[450px]/card:flex items-center gap-1 bg-muted rounded-lg p-1 h-10 w-fit">
-            <Button
-              variant="ghost" size="sm"
-              className={cn(
-                "h-8 px-4 text-sm font-medium transition-all",
-                range === 'week' ? 'bg-card text-foreground font-bold shadow-sm' : 'text-muted-foreground'
-              )}
-              onClick={() => setRange('week')}
-            >
-              This Week
-            </Button>
-            <Button
-              variant="ghost" size="sm"
-              className={cn(
-                "h-8 px-4 text-sm font-medium transition-all",
-                range === 'month' ? 'bg-card text-foreground font-bold shadow-sm' : 'text-muted-foreground'
-              )}
-              onClick={() => setRange('month')}
-            >
-              This Month
-            </Button>
-            <Button
-              variant="ghost" size="sm"
-              className={cn(
-                "h-8 px-4 text-sm font-medium transition-all",
-                range === 'year' ? 'bg-card text-foreground font-bold shadow-sm' : 'text-muted-foreground'
-              )}
-              onClick={() => setRange('year')}
-            >
-              This Year
-            </Button>
-            <Button
-              variant="ghost" size="sm"
-              className={cn(
-                "h-8 px-4 text-sm font-medium transition-all",
-                range === 'all' ? 'bg-card text-foreground font-bold shadow-sm' : 'text-muted-foreground'
-              )}
-              onClick={() => setRange('all')}
-            >
-              All Time
-            </Button>
+            {RANGE_BUTTONS.map((r) => (
+              <Button
+                key={r.value}
+                variant="ghost" size="sm"
+                className={cn(
+                  "h-8 px-4 text-sm font-medium transition-all",
+                  range === r.value ? 'bg-card text-foreground font-bold shadow-sm' : 'text-muted-foreground'
+                )}
+                onClick={() => setRange(r.value)}
+              >
+                {r.label}
+              </Button>
+            ))}
           </div>
           
           <Select value={range} onValueChange={(val) => { if (val) setRange(val as 'week' | 'month' | 'year' | 'all') }}>
             <SelectTrigger
-              className="flex w-32 **:data-[slot=select-value]:block **:data-[slot=select-value]:truncate @[450px]/card:hidden"
+              className="flex w-36 **:data-[slot=select-value]:block **:data-[slot=select-value]:truncate @[450px]/card:hidden"
               size="sm"
               aria-label="Select a value"
             >
               <SelectValue placeholder="Select range">
-                {range === 'week' ? 'This Week' : range === 'month' ? 'This Month' : range === 'year' ? 'This Year' : 'All Time'}
+                {RANGE_LABEL[range]}
               </SelectValue>
             </SelectTrigger>
             <SelectContent align="start" sideOffset={0} className="rounded-xl">
-              <SelectItem value="week" className="rounded-lg">This Week</SelectItem>
-              <SelectItem value="month" className="rounded-lg">This Month</SelectItem>
-              <SelectItem value="year" className="rounded-lg">This Year</SelectItem>
-              <SelectItem value="all" className="rounded-lg">All Time</SelectItem>
+              {RANGE_BUTTONS.map((r) => (
+                <SelectItem key={r.value} value={r.value} className="rounded-lg">{r.label}</SelectItem>
+              ))}
             </SelectContent>
           </Select>
+
+          <p className="text-xs text-muted-foreground">
+            Range applies to the Hero and Collection Trend only.
+          </p>
         </CardHeader>
         
         <CardContent className="flex-1 w-full min-h-[300px] pt-2 px-2 sm:px-6">
@@ -163,7 +154,7 @@ export function DashboardCharts({
               </defs>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
               <XAxis 
-                dataKey="name" 
+                dataKey="label" 
                 axisLine={false} 
                 tickLine={false} 
                 tickMargin={8}
@@ -174,7 +165,7 @@ export function DashboardCharts({
                 tickLine={false} 
                 tickMargin={8}
                 tick={{ fill: 'var(--color-muted-foreground)', fontSize: 12 }}
-                tickFormatter={(value) => value === 0 ? '0' : `${value / 1000}k`}
+                tickFormatter={(value) => value === 0 ? '0' : (value / 1000) + 'k'}
                 width={50}
               />
               
@@ -201,7 +192,7 @@ export function DashboardCharts({
         </CardContent>
       </Card>
 
-      {/* Arrears Aging — Replaces Doughnut */}
+      {/* Arrears Aging - Replaces Doughnut */}
       <ArrearsAging 
         aging0_30={aging0_30}
         aging31_60={aging31_60}

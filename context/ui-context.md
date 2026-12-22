@@ -133,7 +133,7 @@ The National Dashboard must follow a strict 4-tier architectural hierarchy to en
 - **Compliance Snapshot:** Shows raw counts (Paid: X, Partial: Y, Overdue: Z). **Never use percentages here** (e.g., "27.3%" is misleading).
 
 ### Tier 3: The Analytics Row (2 Charts)
-- **Collection Trend (7 cols):** Area chart with a global header toggle.
+- **Collection Trend (7 cols):** Area chart with a **chart-local** range toggle (Last 7 Days · Last 6 Months · This Year · All Time). There is NO page-header range toggle (removed in 27F — it promised page-wide scope but only drove the Hero and this chart). Caption under the toggle: "Range applies to the Hero and Collection Trend only." The same range state drives the Hero card (Collected; Expected/adherence only for This Year and All Time — rolling windows are collected-only).
 - **Arrears Aging (5 cols):** Replaces the Doughnut chart on the National dashboard. Stacked bar chart showing 0-30 / 31-60 / 61-90 / 90+ day buckets. This replaces the "Type" and "Channel" doughnut toggles on this page.
 
 ### Tier 4: Accountability & Activity (Bottom)

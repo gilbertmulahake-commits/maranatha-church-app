@@ -2,19 +2,17 @@ import Link from 'next/link'
 import { AlertTriangle, Send } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { formatCurrency } from '@/lib/utils'
 
 interface ActionCenterProps {
   stats: {
     outstanding: number
     outstandingAnnual: number
     outstandingMonthly: number
+    totalWrittenOff: number
     overdueChurches: number
     partialChurches: number
   }
-}
-
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 0 }).format(amount)
 }
 
 export function ActionCenter({ stats }: ActionCenterProps) {
@@ -44,24 +42,31 @@ export function ActionCenter({ stats }: ActionCenterProps) {
 
           <div className="grid grid-cols-2 gap-4 pt-2 border-t border-border/50">
             <div>
-              <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Annual Arrears</p>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Gross Annual</p>
               <p className="text-base font-bold text-destructive tabular-nums mt-1">{formatCurrency(stats.outstandingAnnual)}</p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Monthly Arrears</p>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Gross Monthly</p>
               <p className="text-base font-bold text-destructive tabular-nums mt-1">{formatCurrency(stats.outstandingMonthly)}</p>
             </div>
           </div>
+
+          {stats.totalWrittenOff > 0 && (
+            <div className="flex items-center justify-between pt-2 border-t border-border/50">
+              <span className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Less approved write-offs</span>
+              <span className="text-sm font-bold text-emerald-600 tabular-nums">{formatCurrency(stats.totalWrittenOff)}</span>
+            </div>
+          )}
         </div>
 
         <div className="pt-6">
-          <Link href="/dashboard/churches?status=Overdue" className="w-full">
+          <Link href="/dashboard/reports/arrears" className="w-full">
             <Button className="w-full bg-destructive hover:bg-destructive/90 text-destructive-foreground font-bold h-10">
               <Send className="mr-2 h-4 w-4" /> Send Reminders
             </Button>
           </Link>
           <p className="text-[11px] text-center text-muted-foreground mt-2">
-            Directs to the filtered Arrears list to trigger bulk SMS.
+            Opens the Arrears Report - every church with an outstanding balance.
           </p>
         </div>
       </CardContent>

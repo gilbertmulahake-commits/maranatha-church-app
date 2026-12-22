@@ -37,7 +37,7 @@ export default function RegionsPage() {
         <div>
           <h1 className="text-heading-2 font-bold text-foreground">Regions</h1>
           <p className="mt-xs text-paragraph-small text-muted-foreground">
-            Manage the 60 regional units and monitor their performance.
+            Manage regions and monitor their performance.
           </p>
         </div>
         <CreateRegionDialog />

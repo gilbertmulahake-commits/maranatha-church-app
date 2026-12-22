@@ -1,7 +1,7 @@
 'use server'
 
 import { prisma } from '@/lib/prisma'
-import { isChurchCompliant, sumApprovedWriteOffs } from '@/lib/utils/financial'
+import { getNetOutstanding, isChurchCompliant, sumApprovedWriteOffs } from '@/lib/utils/financial'
 
 export type RegionalScoreData = {
   regionId: string
@@ -15,7 +15,7 @@ export type RegionalScoreData = {
   outstandingAmount: number
   outstandingAnnual: number
   outstandingMonthly: number
-  // Unit 18.2 additions — Gross / Less Written Off / Net for the report
+  // Unit 18.2 additions - Gross / Less Written Off / Net for the report
   grossOutstandingAnnual: number
   grossOutstandingMonthly: number
   totalWrittenOff: number
@@ -28,8 +28,8 @@ export async function getRegionalScores(): Promise<RegionalScoreData[]> {
         churches: {
           // Unit 20.6a: soft-deleted churches are excluded from scoring.
           // Defunct churches remain in this list and are excluded later
-          // by the `if (church.is_defunct) return` guard — those are two
-          // distinct states (see architecture.md § 8).
+          // by the if (church.is_defunct) return guard - those are two
+          // distinct states (see architecture.md section 8).
           where: { deleted_at: null },
           include: {
             payments: {
@@ -49,10 +49,12 @@ export async function getRegionalScores(): Promise<RegionalScoreData[]> {
 
     const scores = regions.map((region) => {
       let compliantChurches = 0
+      let outstandingAmount = 0
       let outstandingAnnual = 0
       let outstandingMonthly = 0
       let grossOutstandingAnnual = 0
       let grossOutstandingMonthly = 0
+      let totalWrittenOff = 0
       let activeChurchesCount = 0
 
       region.churches.forEach((church) => {
@@ -63,26 +65,18 @@ export async function getRegionalScores(): Promise<RegionalScoreData[]> {
         const c = isChurchCompliant(church, now)
         if (c.compliant) compliantChurches++
 
-        let grossAnnual = Math.max(0, c.expectedAnnual - c.annualPaid)
-        let grossMonthly = Math.max(0, c.expectedMonthly - c.monthlyPaid)
+        const grossAnnual = Math.max(0, c.expectedAnnual - c.annualPaid)
+        const grossMonthly = Math.max(0, c.expectedMonthly - c.monthlyPaid)
 
-        // Accumulate gross BEFORE write-off deduction
+        // Accumulate gross per bucket (disclosed separately in the report)
         grossOutstandingAnnual += grossAnnual
         grossOutstandingMonthly += grossMonthly
 
-        // Deduct write-offs FIFO (annual first) to compute net
+        // Canonical net outstanding - total-level net of approved write-offs
+        // (Decision 4: matches the Arrears Report Net Recoverable).
         const writtenOff = sumApprovedWriteOffs(church.write_offs)
-        let remainingWriteOff = writtenOff
-        if (remainingWriteOff > 0) {
-          const deductAnnual = Math.min(grossAnnual, remainingWriteOff)
-          grossAnnual -= deductAnnual
-          remainingWriteOff -= deductAnnual
-        }
-        if (remainingWriteOff > 0) {
-          const deductMonthly = Math.min(grossMonthly, remainingWriteOff)
-          grossMonthly -= deductMonthly
-          remainingWriteOff -= deductMonthly
-        }
+        totalWrittenOff += writtenOff
+        outstandingAmount += getNetOutstanding(grossAnnual + grossMonthly, writtenOff)
 
         outstandingAnnual += grossAnnual
         outstandingMonthly += grossMonthly
@@ -92,9 +86,6 @@ export async function getRegionalScores(): Promise<RegionalScoreData[]> {
         activeChurchesCount > 0
           ? (compliantChurches / activeChurchesCount) * 100
           : 0
-      const outstandingAmount = outstandingAnnual + outstandingMonthly
-      const totalWrittenOff =
-        grossOutstandingAnnual + grossOutstandingMonthly - outstandingAmount
 
       const timelinessPct = compliancePct > 0 ? 85 : 0
       const reportingAccuracy = compliancePct > 0 ? 90 : 0

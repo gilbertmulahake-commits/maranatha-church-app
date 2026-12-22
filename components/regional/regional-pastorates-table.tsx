@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { formatCurrency } from '@/lib/utils'
 import { Send, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -10,14 +11,6 @@ import {
 } from '@/components/ui/table'
 import type { RegionalPastorateRow } from '@/lib/actions/regional-actions'
 import { sendPastorateReminder } from '@/lib/actions/regional-actions'
-
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('en-KE', {
-    style: 'currency',
-    currency: 'KES',
-    maximumFractionDigits: 0,
-  }).format(amount)
-}
 
 export function RegionalPastoratesTable({ pastorates }: { pastorates: RegionalPastorateRow[] }) {
   const [sending, setSending] = useState<string | null>(null)

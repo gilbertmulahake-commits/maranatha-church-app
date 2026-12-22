@@ -8,17 +8,10 @@ import { Trophy, ChevronRight, Medal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import Link from 'next/link'
 import { RegionBreakdownDialog } from './region-breakdown-dialog'
+import { formatCurrency } from '@/lib/utils'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 
 const slugify = (text: string) => text.toLowerCase().replace(/\s+/g, '-')
-
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('en-KE', {
-    style: 'currency',
-    currency: 'KES',
-    maximumFractionDigits: 0,
-  }).format(amount)
-}
 
 interface RegionScore {
   regionId: string

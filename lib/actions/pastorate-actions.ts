@@ -1,7 +1,7 @@
 'use server'
 
 import { prisma } from '@/lib/prisma'
-import { getExpectedUpToDate, getPeriodStatus } from '@/lib/utils/financial'
+import { getChurchOverallStatus, getExpectedUpToDate, getNetOutstanding, getPeriodStatus, sumApprovedWriteOffs } from '@/lib/utils/financial'
 import { getCurrentDbUser } from '@/lib/auth/current-user'
 import { isPastorateLevel } from '@/lib/auth/roles'
 import { verifyOperationsAccess } from '@/lib/auth/guards'
@@ -20,7 +20,7 @@ export type PastorateChurchData = {
   pastor_phone: string
   treasurer_name: string
   contact_phone: string
-  status: 'Paid' | 'Partial' | 'Overdue'
+  status: 'Paid' | 'Partial' | 'Overdue' | 'N/A'
   is_defunct: boolean
   annualStatus: 'Paid' | 'Partial' | 'Overdue' | 'N/A'
   monthlyStatus: 'Paid' | 'Partial' | 'Overdue'
@@ -47,6 +47,7 @@ export type PastorateStatsSuccess = {
   outstanding: number
   outstandingAnnual: number
   outstandingMonthly: number
+  totalWrittenOff: number
   thisMonthCollectedAnnual: number
   thisMonthCollectedMonthly: number
   thisMonthExpected: number
@@ -75,7 +76,14 @@ export async function getPastorateStats(): Promise<PastorateStatsSuccess | Pasto
         churches: {
           where: { deleted_at: null },
           include: {
-            payments: { include: { allocations: true } },
+            payments: {
+              where: { status: 'Paid' },
+              include: { allocations: true },
+            },
+            write_offs: {
+              where: { status: 'Approved' },
+              select: { amount: true, status: true },
+            },
           },
         },
       },
@@ -105,6 +113,7 @@ export async function getPastorateStats(): Promise<PastorateStatsSuccess | Pasto
     let compliantChurches = 0
     let partialChurches = 0
     let overdueChurches = 0
+    let totalWrittenOff = 0
     let activeChurchCount = 0
 
     const churchesData: PastorateChurchData[] = pastorate.churches.map((church) => {
@@ -159,20 +168,23 @@ export async function getPastorateStats(): Promise<PastorateStatsSuccess | Pasto
 
       if (expectedAnnual === 0 && annualPaid === 0) annualStatus = 'N/A'
 
-      let overallStatus: 'Paid' | 'Partial' | 'Overdue' = 'Partial'
-      if (annualStatus === 'Paid' && monthlyStatus === 'Paid') overallStatus = 'Paid'
-      else if (annualStatus === 'Overdue' && monthlyStatus === 'Overdue') overallStatus = 'Overdue'
+      const overallStatus = getChurchOverallStatus(church, today)
 
       if (!church.is_defunct) {
         activeChurchCount++
         if (overallStatus === 'Paid') compliantChurches++
         else if (overallStatus === 'Partial') partialChurches++
-        else overdueChurches++
+        else if (overallStatus === 'Overdue') overdueChurches++
       }
 
-      outstanding += Math.max(0, churchExpectedToday - churchTotalPaid)
-      outstandingAnnual += Math.max(0, expectedAnnual - annualPaid)
-      outstandingMonthly += Math.max(0, expectedMonthly - monthlyPaid)
+      // Strict-bucket outstanding: gross per bucket, headline net of approved write-offs
+      const grossAnnualOut = Math.max(0, expectedAnnual - annualPaid)
+      const grossMonthlyOut = Math.max(0, expectedMonthly - monthlyPaid)
+      const writtenOff = sumApprovedWriteOffs(church.write_offs)
+      totalWrittenOff += writtenOff
+      outstanding += getNetOutstanding(grossAnnualOut + grossMonthlyOut, writtenOff)
+      outstandingAnnual += grossAnnualOut
+      outstandingMonthly += grossMonthlyOut
 
       if (churchTotalPaid > 0) {
         totalCollectedAnnual += annualPaid
@@ -195,7 +207,10 @@ export async function getPastorateStats(): Promise<PastorateStatsSuccess | Pasto
         annualStatus,
         monthlyStatus,
         amountPaid: churchTotalPaid,
-        outstanding: Math.max(0, churchExpectedToday - churchTotalPaid),
+        outstanding: getNetOutstanding(
+          Math.max(0, expectedAnnual - annualPaid) + Math.max(0, expectedMonthly - monthlyPaid),
+          sumApprovedWriteOffs(church.write_offs)
+        ),
         annualCredit: Math.max(0, annualPaid - expectedAnnual),
         monthlyCredit: Math.max(0, monthlyPaid - expectedMonthly),
         annualPaid,
@@ -215,7 +230,7 @@ export async function getPastorateStats(): Promise<PastorateStatsSuccess | Pasto
       overseerName: pastorate.overseer_name,
       totalCollected, totalCollectedAnnual, totalCollectedMonthly,
       totalExpectedAnnual, totalExpectedMonthly, totalExpected,
-      outstanding, outstandingAnnual, outstandingMonthly,
+      outstanding, outstandingAnnual, outstandingMonthly, totalWrittenOff,
       thisMonthCollectedAnnual, thisMonthCollectedMonthly, thisMonthExpected, thisMonthCollectionPct,
       compliancePct, compliantChurches, partialChurches, overdueChurches,
       churches: churchesData,

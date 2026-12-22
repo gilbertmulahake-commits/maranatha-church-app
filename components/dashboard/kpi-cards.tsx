@@ -14,6 +14,7 @@ import { KpiValue } from '@/components/ui/kpi-value'
 import { InfoTooltip } from '@/components/help/info-tooltip'
 import { INFO_TOOLTIPS } from '@/lib/help/content'
 import { ANNUAL_FEE, MONTHLY_FEE } from '@/lib/constants'
+import { formatCurrency } from '@/lib/utils'
 
 interface KpiCardsProps {
   stats: {
@@ -28,14 +29,6 @@ interface KpiCardsProps {
     totalChurches: number
     totalRegions: number
   }
-}
-
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('en-KE', {
-    style: 'currency',
-    currency: 'KES',
-    maximumFractionDigits: 0,
-  }).format(amount)
 }
 
 export function KpiCards({ stats }: KpiCardsProps) {
@@ -57,11 +50,11 @@ export function KpiCards({ stats }: KpiCardsProps) {
   return (
     <KpiGrid>
       {/* CARD 1: Annual Bucket */}
-      <Link href="/dashboard/churches?bucket=annual" className="block">
+      <Link href="/dashboard/reports/compliance" className="block">
         <Card className={cardClasses}>
           <CardHeader className="p-4 pb-2">
             <CardDescription className="text-xs font-medium text-muted-foreground">
-              Annual Bucket (KES {ANNUAL_FEE.toLocaleString('en-KE')}/yr)
+              Annual Bucket (KES {ANNUAL_FEE.toLocaleString('en-KE')}/yr) · Cumulative
             </CardDescription>
             <KpiValue className={annualPct >= 100 ? 'text-emerald-600' : annualPct >= 50 ? 'text-amber-600' : 'text-destructive'}>
               {annualPct.toFixed(1)}%
@@ -74,11 +67,11 @@ export function KpiCards({ stats }: KpiCardsProps) {
           </CardHeader>
           <CardFooter className="flex-col items-start gap-1 text-xs p-4 pt-2">
             <div className="flex items-center justify-between w-full">
-              <span className="text-muted-foreground">Collected:</span>
+              <span className="text-muted-foreground">Collected (to date):</span>
               <span className="font-bold text-foreground tabular-nums">{formatCurrency(stats.totalCollectedAnnual)}</span>
             </div>
             <div className="flex items-center justify-between w-full">
-              <span className="text-muted-foreground">Expected:</span>
+              <span className="text-muted-foreground">Expected (to date):</span>
               <span className="font-medium text-foreground tabular-nums">{formatCurrency(stats.totalExpectedAnnual)}</span>
             </div>
             <p className="text-[11px] mt-1">
@@ -97,11 +90,11 @@ export function KpiCards({ stats }: KpiCardsProps) {
       </Link>
 
       {/* CARD 2: Monthly Bucket */}
-      <Link href="/dashboard/churches?bucket=monthly" className="block">
+      <Link href="/dashboard/reports/compliance" className="block">
         <Card className={cardClasses}>
           <CardHeader className="p-4 pb-2">
             <CardDescription className="text-xs font-medium text-muted-foreground">
-              Monthly Bucket (KES {MONTHLY_FEE.toLocaleString('en-KE')}/mo)
+              Monthly Bucket (KES {MONTHLY_FEE.toLocaleString('en-KE')}/mo) · Cumulative
             </CardDescription>
             <KpiValue className={monthlyPct >= 100 ? 'text-emerald-600' : monthlyPct >= 50 ? 'text-amber-600' : 'text-destructive'}>
               {monthlyPct.toFixed(1)}%
@@ -114,11 +107,11 @@ export function KpiCards({ stats }: KpiCardsProps) {
           </CardHeader>
           <CardFooter className="flex-col items-start gap-1 text-xs p-4 pt-2">
             <div className="flex items-center justify-between w-full">
-              <span className="text-muted-foreground">Collected:</span>
+              <span className="text-muted-foreground">Collected (to date):</span>
               <span className="font-bold text-foreground tabular-nums">{formatCurrency(stats.totalCollectedMonthly)}</span>
             </div>
             <div className="flex items-center justify-between w-full">
-              <span className="text-muted-foreground">Expected:</span>
+              <span className="text-muted-foreground">Expected (to date):</span>
               <span className="font-medium text-foreground tabular-nums">{formatCurrency(stats.totalExpectedMonthly)}</span>
             </div>
             <p className="text-[11px] mt-1">
@@ -206,11 +199,11 @@ export function KpiCards({ stats }: KpiCardsProps) {
           </CardHeader>
           <CardFooter className="flex-col items-start gap-1.5 text-xs p-4 pt-2">
             <div className="flex items-center justify-between w-full">
-              <span className="text-muted-foreground">Active</span>
+              <span className="text-muted-foreground">With obligations</span>
               <span className="font-bold text-foreground tabular-nums">{stats.totalChurches - stats.naChurches}</span>
             </div>
             <div className="flex items-center justify-between w-full">
-              <span className="text-muted-foreground">N/A (New)</span>
+              <span className="text-muted-foreground">No obligation yet</span>
               <span className="font-bold text-foreground tabular-nums">{stats.naChurches}</span>
             </div>
             <p className="text-[11px] text-muted-foreground mt-1 w-full">

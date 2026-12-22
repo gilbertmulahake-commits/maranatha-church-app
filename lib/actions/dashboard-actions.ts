@@ -3,19 +3,42 @@
 import { prisma } from '@/lib/prisma'
 import {
   getAgingBuckets,
+  getChurchOverallStatus,
   getExpectedUpToDate,
-  getPeriodStatus,
   sumApprovedWriteOffs,
 } from '@/lib/utils/financial'
+import { DASHBOARD_TREND_MONTHS, DASHBOARD_WEEK_DAYS } from '@/lib/constants'
+
+const MONTH_NAMES = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+]
+
+function pad2(n: number) {
+  return String(n).padStart(2, '0')
+}
+
+function monthKeyOf(d: Date) {
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1)
+}
+
+function dayKeyOf(d: Date) {
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
+}
+
+function monthLabelFromKey(key: string) {
+  const parts = key.split('-')
+  return MONTH_NAMES[parseInt(parts[1], 10) - 1] + ' ' + parts[0].slice(-2)
+}
 
 export async function getDashboardStats() {
   try {
     // Unit 20.6a: soft-deleted churches are excluded from every
     // church-based aggregate below (KPIs, compliance counts, aging,
     // payment-type mix, method mix, church totals). Payment-level views
-    // (`recentTransactions` further down) are NOT filtered — the money
+    // (recentTransactions further down) are NOT filtered - the money
     // moved, and the ledger view preserves that history even after the
-    // church is soft-deleted. See architecture.md § 8.
+    // church is soft-deleted. See architecture.md section 8.
     const churches = await prisma.church.findMany({
       where: { deleted_at: null },
       include: {
@@ -59,12 +82,34 @@ export async function getDashboardStats() {
 
     const today = new Date()
     const currentYear = today.getFullYear()
-    const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1)
-    const endOfLastMonth = new Date(startOfMonth.getTime() - 1)
     const endOfLastYear = new Date(currentYear - 1, 11, 31, 23, 59, 59, 999)
+    const endOfCurrentYear = new Date(currentYear, 11, 31, 23, 59, 59, 999)
 
-    const sevenDaysAgo = new Date(today)
-    sevenDaysAgo.setDate(today.getDate() - 7)
+    // Rolling 7-day window: today and the previous (DASHBOARD_WEEK_DAYS - 1) days
+    const daySeries: Array<{ key: string; label: string }> = []
+    const dayMap: Record<string, number> = {}
+    for (let i = DASHBOARD_WEEK_DAYS - 1; i >= 0; i--) {
+      const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i)
+      const key = dayKeyOf(d)
+      daySeries.push({ key, label: MONTH_NAMES[d.getMonth()] + ' ' + d.getDate() })
+      dayMap[key] = 0
+    }
+
+    // Rolling 6-month window: current month and the previous (DASHBOARD_TREND_MONTHS - 1) months.
+    // Keyed YYYY-MM so year boundaries (Dec -> Jan) never collide.
+    const monthSeries: Array<{ key: string; label: string }> = []
+    const sixMonthMap: Record<string, number> = {}
+    for (let i = DASHBOARD_TREND_MONTHS - 1; i >= 0; i--) {
+      const d = new Date(today.getFullYear(), today.getMonth() - i, 1)
+      const key = monthKeyOf(d)
+      monthSeries.push({ key, label: monthLabelFromKey(key) })
+      sixMonthMap[key] = 0
+    }
+
+    const yearlyMap: Record<string, number> = {}
+    for (let i = 0; i < 12; i++) yearlyMap[MONTH_NAMES[i]] = 0
+    const allTimeMap: Record<string, number> = {}
+    const paymentTypeCounts = { Annual: 0, Monthly: 0, Mixed: 0 }
 
     let totalCollected = 0
     let totalCollectedAnnual = 0
@@ -80,11 +125,7 @@ export async function getDashboardStats() {
     let totalCollectedThisYear = 0
     let totalExpectedThisYear = 0
     let totalCollectedThisWeek = 0
-
-    let thisMonthCollectedAnnual = 0
-    let thisMonthCollectedMonthly = 0
-    let thisMonthExpected = 0
-    let thisMonthTransactionCount = 0
+    let targetAmount = 0
 
     let compliantChurches = 0
     let partialChurches = 0
@@ -101,50 +142,31 @@ export async function getDashboardStats() {
     let aging61_90 = 0
     let aging90_plus = 0
 
-    const monthlyMap: Record<string, number> = {}
-    const yearlyMap: Record<string, number> = {}
-    const weekMap: Record<string, number> = { Mon: 0, Tue: 0, Wed: 0, Thu: 0, Fri: 0, Sat: 0, Sun: 0 }
-    const allTimeMap: Record<string, number> = {}
-    const paymentTypeCounts = { Annual: 0, Monthly: 0, Mixed: 0 }
-
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date()
-      d.setMonth(d.getMonth() - i)
-      monthlyMap[monthNames[d.getMonth()]] = 0
-    }
-
-    for (let i = 0; i < 12; i++) {
-      yearlyMap[monthNames[i]] = 0
-    }
-
     churches.forEach((church) => {
       const { expectedAnnual, expectedMonthly, totalExpected: churchExpectedToday } =
         getExpectedUpToDate(church.created_at, today)
-      const { totalExpected: churchExpectedLastMonth } = getExpectedUpToDate(
-        church.created_at,
-        endOfLastMonth
-      )
       const { totalExpected: churchExpectedLastYear } = getExpectedUpToDate(
         church.created_at,
         endOfLastYear
+      )
+      const { totalExpected: churchExpectedYearEnd } = getExpectedUpToDate(
+        church.created_at,
+        endOfCurrentYear
       )
 
       totalExpectedAnnual += expectedAnnual
       totalExpectedMonthly += expectedMonthly
       totalExpected += churchExpectedToday
 
-      const churchExpectedThisYear = Math.max(0, churchExpectedToday - churchExpectedLastYear)
-      totalExpectedThisYear += churchExpectedThisYear
+      // Current-year expected-to-date
+      totalExpectedThisYear += Math.max(0, churchExpectedToday - churchExpectedLastYear)
 
-      const churchExpectedThisMonth = Math.max(0, churchExpectedToday - churchExpectedLastMonth)
+      // Year-End Target = actual 2026 obligation (expected at Dec 31 minus expected at prior Dec 31)
+      targetAmount += Math.max(0, churchExpectedYearEnd - churchExpectedLastYear)
 
       let churchTotalPaid = 0
       let churchAnnualPaid = 0
       let churchMonthlyPaid = 0
-      let churchPaidLastMonth = 0
 
       church.payments.forEach((p) => {
         const amount = Number(p.amount_paid)
@@ -155,11 +177,9 @@ export async function getDashboardStats() {
           if (p.payment_type === 'Annual') {
             totalCollectedAnnual += amount
             churchAnnualPaid += amount
-            if (pDate >= startOfMonth) thisMonthCollectedAnnual += amount
           } else {
             totalCollectedMonthly += amount
             churchMonthlyPaid += amount
-            if (pDate >= startOfMonth) thisMonthCollectedMonthly += amount
           }
         } else {
           p.allocations.forEach((a) => {
@@ -167,35 +187,28 @@ export async function getDashboardStats() {
             if (a.allocation_type === 'Annual') {
               totalCollectedAnnual += allocAmount
               churchAnnualPaid += allocAmount
-              if (pDate >= startOfMonth) thisMonthCollectedAnnual += allocAmount
             } else {
               totalCollectedMonthly += allocAmount
               churchMonthlyPaid += allocAmount
-              if (pDate >= startOfMonth) thisMonthCollectedMonthly += allocAmount
             }
           })
         }
 
-        if (pDate.getFullYear() === currentYear) totalCollectedThisYear += amount
-        if (pDate >= startOfMonth) thisMonthTransactionCount++
-        if (pDate < startOfMonth) churchPaidLastMonth += amount
-
-        if (pDate.getMonth() === today.getMonth() && pDate.getFullYear() === today.getFullYear()) {
-          const pMonthName = monthNames[pDate.getMonth()]
-          if (monthlyMap[pMonthName] !== undefined) monthlyMap[pMonthName] += amount
-        }
-
         if (pDate.getFullYear() === currentYear) {
-          yearlyMap[monthNames[pDate.getMonth()]] += amount
+          totalCollectedThisYear += amount
+          yearlyMap[MONTH_NAMES[pDate.getMonth()]] += amount
         }
 
-        if (pDate >= sevenDaysAgo) {
-          weekMap[dayNames[pDate.getDay()]] += amount
+        const dKey = dayKeyOf(pDate)
+        if (dayMap[dKey] !== undefined) {
+          dayMap[dKey] += amount
           totalCollectedThisWeek += amount
         }
 
-        const monthKey = `${pDate.getFullYear()}-${String(pDate.getMonth() + 1).padStart(2, '0')}`
-        allTimeMap[monthKey] = (allTimeMap[monthKey] || 0) + amount
+        const mKey = monthKeyOf(pDate)
+        if (sixMonthMap[mKey] !== undefined) sixMonthMap[mKey] += amount
+
+        allTimeMap[mKey] = (allTimeMap[mKey] || 0) + amount
 
         const hasAnnual = p.allocations.some((a) => a.allocation_type === 'Annual')
         const hasMonthly = p.allocations.some((a) => a.allocation_type === 'Monthly')
@@ -212,7 +225,7 @@ export async function getDashboardStats() {
 
       totalCollected += churchTotalPaid
 
-      // Gross outstanding (obligation stands — never reduced by write-offs)
+      // Gross outstanding (obligation stands - never reduced by write-offs)
       grossOutstandingAnnual += Math.max(0, expectedAnnual - churchAnnualPaid)
       grossOutstandingMonthly += Math.max(0, expectedMonthly - churchMonthlyPaid)
 
@@ -220,7 +233,7 @@ export async function getDashboardStats() {
       const writtenOff = sumApprovedWriteOffs(church.write_offs)
       totalWrittenOff += writtenOff
 
-      // Aging buckets — computed by getAgingBuckets (single source of truth)
+      // Aging buckets - FIFO due-date aging (single source of truth)
       const churchAging = getAgingBuckets(church, 'Combined', today)
 
       aging90_plus += churchAging.bucket90_plus
@@ -228,33 +241,17 @@ export async function getDashboardStats() {
       aging31_60 += churchAging.bucket31_60
       aging0_30 += churchAging.bucket0_30
 
-      // Compliance counts — defunct churches excluded from denominators
+      // Compliance counts - defunct churches excluded from denominators
       if (!church.is_defunct) {
         activeChurchCount++
 
-        const annualStatus = getPeriodStatus(churchAnnualPaid, expectedAnnual)
-        const monthlyStatus = getPeriodStatus(churchMonthlyPaid, expectedMonthly)
-
-        let overallStatus = 'Partial'
-        if (annualStatus === 'Paid' && monthlyStatus === 'Paid') overallStatus = 'Paid'
-        else if (annualStatus === 'Overdue' && monthlyStatus === 'Overdue') overallStatus = 'Overdue'
-        else if (
-          expectedAnnual === 0 &&
-          churchAnnualPaid === 0 &&
-          expectedMonthly === 0 &&
-          churchMonthlyPaid === 0
-        ) {
-          overallStatus = 'N/A'
-        }
+        const overallStatus = getChurchOverallStatus(church, today)
 
         if (overallStatus === 'Paid') compliantChurches++
         else if (overallStatus === 'Partial') partialChurches++
         else if (overallStatus === 'Overdue') overdueChurches++
         else naChurches++
       }
-
-      const arrearsBroughtForward = Math.max(0, churchExpectedLastMonth - churchPaidLastMonth)
-      thisMonthExpected += churchExpectedThisMonth + arrearsBroughtForward
     })
 
     const grossOutstanding = grossOutstandingAnnual + grossOutstandingMonthly
@@ -264,47 +261,28 @@ export async function getDashboardStats() {
     const compliancePct =
       activeChurchCount > 0 ? (compliantChurches / activeChurchCount) * 100 : 0
 
-    const thisMonthCollections = thisMonthCollectedAnnual + thisMonthCollectedMonthly
-    const thisMonthCollectionPct =
-      thisMonthExpected > 0 ? (thisMonthCollections / thisMonthExpected) * 100 : 0
+    const last7Days = daySeries.map((d) => ({ label: d.label, amount: dayMap[d.key] }))
+    const last6Months = monthSeries.map((m) => ({ label: m.label, amount: sixMonthMap[m.key] }))
+    const last6MonthsTotal = last6Months.reduce((sum, m) => sum + m.amount, 0)
 
-    const monthlyCollections = Object.keys(monthlyMap).map((month) => ({
-      name: month,
-      amount: monthlyMap[month],
-    }))
-
-    const weeklyCollections = [
-      { name: 'Mon', amount: weekMap['Mon'] },
-      { name: 'Tue', amount: weekMap['Tue'] },
-      { name: 'Wed', amount: weekMap['Wed'] },
-      { name: 'Thu', amount: weekMap['Thu'] },
-      { name: 'Fri', amount: weekMap['Fri'] },
-      { name: 'Sat', amount: weekMap['Sat'] },
-      { name: 'Sun', amount: weekMap['Sun'] },
-    ]
-
-    const yearlyCollections = Object.keys(yearlyMap).map((month) => ({
-      name: month,
+    const yearlyCollections = MONTH_NAMES.map((month) => ({
+      label: month,
       amount: yearlyMap[month],
     }))
 
     const allTimeCollections = Object.keys(allTimeMap)
       .sort()
-      .map((key) => {
-        const [year, month] = key.split('-')
-        return {
-          name: `${monthNames[parseInt(month) - 1]} ${year.slice(-2)}`,
-          amount: allTimeMap[key],
-        }
-      })
-
-    const targetAmount = activeChurchCount * 11000
+      .map((key) => ({
+        label: monthLabelFromKey(key),
+        amount: allTimeMap[key],
+      }))
 
     return {
       targetAmount,
       totalCollectedThisYear,
       totalExpectedThisYear,
       totalCollectedThisWeek,
+      last6MonthsTotal,
       recentTransactions,
       totalCollected,
       totalCollectedAnnual,
@@ -326,15 +304,9 @@ export async function getDashboardStats() {
       totalChurches: activeChurchCount,
       totalChurchesAll: churches.length,
       totalRegions,
-      thisMonthCollectedAnnual,
-      thisMonthCollectedMonthly,
-      thisMonthCollections,
-      thisMonthExpected,
-      thisMonthCollectionPct,
-      thisMonthTransactionCount,
       paymentMethods: { mpesa: mpesaCount, bank: bankCount, cash: cashCount },
-      monthlyCollections,
-      weeklyCollections,
+      last7Days,
+      last6Months,
       yearlyCollections,
       allTimeCollections,
       paymentTypeCounts,
@@ -350,6 +322,7 @@ export async function getDashboardStats() {
       totalCollectedThisYear: 0,
       totalExpectedThisYear: 0,
       totalCollectedThisWeek: 0,
+      last6MonthsTotal: 0,
       recentTransactions: [],
       totalCollected: 0,
       totalCollectedAnnual: 0,
@@ -371,15 +344,9 @@ export async function getDashboardStats() {
       totalChurches: 0,
       totalChurchesAll: 0,
       totalRegions: 0,
-      thisMonthCollectedAnnual: 0,
-      thisMonthCollectedMonthly: 0,
-      thisMonthCollections: 0,
-      thisMonthExpected: 0,
-      thisMonthCollectionPct: 0,
-      thisMonthTransactionCount: 0,
       paymentMethods: { mpesa: 0, bank: 0, cash: 0 },
-      monthlyCollections: [],
-      weeklyCollections: [],
+      last7Days: [],
+      last6Months: [],
       yearlyCollections: [],
       allTimeCollections: [],
       paymentTypeCounts: { Annual: 0, Monthly: 0, Mixed: 0 },

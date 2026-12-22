@@ -1,4 +1,5 @@
 import { Banknote, AlertTriangle, CheckCircle2, CalendarDays } from 'lucide-react'
+import { formatCurrency } from '@/lib/utils'
 import {
   Card,
   CardAction,
@@ -19,14 +20,6 @@ interface Props {
   onFilterChange?: (status: string) => void
 }
 
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('en-KE', {
-    style: 'currency',
-    currency: 'KES',
-    maximumFractionDigits: 0,
-  }).format(amount)
-}
-
 export function RegionalKpiCards({ stats, periodView, onFilterChange }: Props) {
   const totalExpected = stats.totalExpected
   let periodCompliant = 0
@@ -45,7 +38,8 @@ export function RegionalKpiCards({ stats, periodView, onFilterChange }: Props) {
   const periodTotal = stats.churches.length
   const periodCompliancePct = periodTotal > 0 ? (periodCompliant / periodTotal) * 100 : 0
   
-  const netCredit = Math.max(0, stats.totalCollected - stats.totalExpected)
+  const annualNetCredit = Math.max(0, stats.totalCollectedAnnual - stats.totalExpectedAnnual)
+  const monthlyNetCredit = Math.max(0, stats.totalCollectedMonthly - stats.totalExpectedMonthly)
   const viewLabel = periodView === 'year' ? 'annual view' : 'monthly view'
 
   const isCollectionExceeded = (stats.totalExpected > 0 ? (stats.totalCollected / stats.totalExpected) * 100 : 0) > 100
@@ -115,9 +109,14 @@ export function RegionalKpiCards({ stats, periodView, onFilterChange }: Props) {
             {stats.outstanding === 0 && (
               <p className="text-paragraph-mini text-emerald-600 font-medium">All contributions are up to date.</p>
             )}
-            {netCredit > 0 && (
+            {(annualNetCredit > 0 || monthlyNetCredit > 0) && (
               <p className="text-paragraph-mini text-emerald-600 font-medium mt-1">
-                Region Net Credit: {formatCurrency(netCredit)}
+                Net Credit: Annual {formatCurrency(annualNetCredit)} · Monthly {formatCurrency(monthlyNetCredit)}
+              </p>
+            )}
+            {stats.totalWrittenOff > 0 && (
+              <p className="text-paragraph-mini text-muted-foreground mt-1">
+                Less approved write-offs: {formatCurrency(stats.totalWrittenOff)}
               </p>
             )}
           </div>

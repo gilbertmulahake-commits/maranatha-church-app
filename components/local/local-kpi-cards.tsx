@@ -1,6 +1,7 @@
 "use client"
 
 import { Banknote, CheckCircle, AlertTriangle, ShieldCheck } from 'lucide-react'
+import { formatCurrency } from '@/lib/utils'
 import { Card, CardAction, CardDescription, CardFooter, CardHeader } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { LocalChurchStats } from '@/lib/actions/local-actions'
@@ -12,14 +13,6 @@ interface Props {
   stats: LocalChurchStats
   activeFilter?: 'All' | 'Annual' | 'Monthly' | 'Mixed'
   onFilterChange?: (filter: 'All' | 'Annual' | 'Monthly' | 'Mixed') => void
-}
-
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('en-KE', {
-    style: 'currency',
-    currency: 'KES',
-    maximumFractionDigits: 0,
-  }).format(amount)
 }
 
 export function LocalKpiCards({ stats, activeFilter, onFilterChange }: Props) {
