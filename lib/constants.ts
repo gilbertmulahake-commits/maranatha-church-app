@@ -28,6 +28,21 @@ export const MONTHLY_FEE = 500
 // month. The comparison site handles the `+ 1` shift.
 export const ANNUAL_FEE_DUE_THROUGH_MONTH = 3
 
+// Arrears aging bucket boundaries (Unit 27F) — 0–30 / 31–60 / 61–90 / 90+ days.
+// Distinct semantic from ARREARS_CRITICAL_DAYS (the four-eyes critical-arrears
+// threshold) — per Unit 20.7 ruling: same value, do not alias.
+export const ARREARS_AGING_BUCKET_1_DAYS = 30
+export const ARREARS_AGING_BUCKET_2_DAYS = 60
+export const ARREARS_AGING_BUCKET_3_DAYS = 90
+
+// 90+ escalation warning share (percent) for the dashboard Arrears Aging chart (Unit 27F)
+export const ARREARS_90PLUS_ESCALATION_PCT = 25
+
+// Dashboard Collection Trend windows (Unit 27F) — 6-month rolling and 7-day rolling.
+// Not SLA constants; do not reuse SLA_YELLOW_DAYS.
+export const DASHBOARD_TREND_MONTHS = 6
+export const DASHBOARD_WEEK_DAYS = 7
+
 // SLA Limits for Unmatched Payments
 export const SLA_YELLOW_DAYS = 7
 export const SLA_RED_DAYS = 30

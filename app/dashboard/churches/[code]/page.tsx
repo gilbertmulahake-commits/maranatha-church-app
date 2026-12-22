@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EntityBackButton } from '@/components/shared/entity-back-button'
 import { ChurchProfileClient } from '@/components/churches/church-profile-client'
-import { getPeriodStatus, getCreditPosition } from '@/lib/utils/financial'
+import { getChurchOverallStatus, getPeriodStatus, getCreditPosition } from '@/lib/utils/financial'
 import { KpiGrid } from '@/components/ui/kpi-grid'
 import { AlertTriangle } from 'lucide-react'
 import { getCurrentDbUser } from '@/lib/auth/current-user'
@@ -90,9 +90,7 @@ async function ChurchProfileContent({ params }: { params: Promise<{ code: string
   const monthlyStatus = getPeriodStatus(monthlyPaid, expectedMonthly)
   if (expectedAnnual === 0 && annualPaid === 0) annualStatus = 'N/A'
 
-  let overallStatus: 'Paid' | 'Partial' | 'Overdue' = 'Partial'
-  if (annualStatus === 'Paid' && monthlyStatus === 'Paid') overallStatus = 'Paid'
-  else if (annualStatus === 'Overdue' && monthlyStatus === 'Overdue') overallStatus = 'Overdue'
+  const overallStatus = getChurchOverallStatus(church, now)
 
   const formattedPayments = church.payments.map((p) => {
     let hasAnnual = false
@@ -187,7 +185,9 @@ async function ChurchProfileContent({ params }: { params: Promise<{ code: string
               ? 'text-emerald-600 border-emerald-200 bg-emerald-50'
               : overallStatus === 'Partial'
               ? 'text-amber-600 border-amber-200 bg-amber-50'
-              : 'text-destructive border-destructive/20 bg-destructive/10'
+              : overallStatus === 'Overdue'
+              ? 'text-destructive border-destructive/20 bg-destructive/10'
+              : 'text-muted-foreground border-muted-foreground/20 bg-muted'
           }
         >
           {overallStatus}

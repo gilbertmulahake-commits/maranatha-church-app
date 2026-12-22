@@ -68,7 +68,7 @@ export function ComplianceTable({ data }: { data: ComplianceRow[] }) {
   // KPI counts — defunct excluded from denominator
   const activeRows = useMemo(() => data.filter((r) => !r.is_defunct), [data])
   const compliantCount = useMemo(
-    () => activeRows.filter((r) => r.annualStatus === 'Paid' && r.monthlyStatus === 'Paid').length,
+    () => activeRows.filter((r) => r.compliant).length,
     [activeRows]
   )
   const nonCompliantCount = activeRows.length - compliantCount

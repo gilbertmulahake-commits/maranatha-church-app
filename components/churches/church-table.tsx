@@ -7,7 +7,7 @@ import { deleteChurch } from '@/lib/actions/church-actions'
 import { sendBulkReminders } from '@/lib/actions/sms-actions'
 import { formatPrepaidStatus } from '@/lib/utils/format'
 import { exportToCsv, exportToExcel, exportToPdf } from '@/lib/utils/export-advanced'
-import { cn } from '@/lib/utils'
+import { cn, formatCurrency } from '@/lib/utils'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -57,10 +57,6 @@ export type ChurchRow = {
   annualStatus: string
   monthlyStatus: string
   status: string
-}
-
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 0 }).format(amount)
 }
 
 function getStatusBadge(status: string) {

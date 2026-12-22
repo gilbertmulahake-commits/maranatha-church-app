@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { formatCurrency } from '@/lib/utils'
 import { ExternalLink } from 'lucide-react'
 import { ChurchRow } from './church-table'
 import {
@@ -12,10 +13,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 0 }).format(amount)
-}
 
 export function ViewChurchDialog({ church, onClose }: { church: ChurchRow | null, onClose: () => void }) {
   if (!church) return null

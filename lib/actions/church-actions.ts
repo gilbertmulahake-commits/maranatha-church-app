@@ -3,7 +3,7 @@
 import { prisma } from '@/lib/prisma'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-import { getExpectedUpToDate, getPeriodStatus } from '@/lib/utils/financial'
+import { getChurchOverallStatus, getExpectedUpToDate, getPeriodStatus } from '@/lib/utils/financial'
 import { logAudit } from '@/lib/actions/audit-actions'
 import { verifyOperationsAccess } from '@/lib/auth/guards'
 import { PRISMA_TRANSACTION_TIMEOUT } from '@/lib/constants'
@@ -78,10 +78,7 @@ export async function getChurches() {
         annualStatus = 'N/A'
       }
 
-      let overallStatus: 'Paid' | 'Partial' | 'Overdue' = 'Partial'
-      if (annualStatus === 'Paid' && monthlyStatus === 'Paid') overallStatus = 'Paid'
-      else if (annualStatus === 'Overdue' && monthlyStatus === 'Overdue')
-        overallStatus = 'Overdue'
+      const overallStatus = getChurchOverallStatus(church, now)
 
       return {
         id: church.id,
@@ -133,44 +130,19 @@ export async function getChurchStats() {
     let compliant = 0
     let partial = 0
     let overdue = 0
+    let na = 0
     const now = new Date()
 
     churches.forEach((church) => {
-      let annualPaid = 0
-      let monthlyPaid = 0
-
-      church.payments.forEach((p) => {
-        if (p.allocations.length === 0) {
-          const amount = Number(p.amount_paid)
-          if (p.payment_type === 'Annual') annualPaid += amount
-          else monthlyPaid += amount
-        } else {
-          p.allocations.forEach((a) => {
-            const amount = Number(a.amount)
-            if (a.allocation_type === 'Annual') annualPaid += amount
-            else monthlyPaid += amount
-          })
-        }
-      })
-
-      const { expectedAnnual, expectedMonthly } = getExpectedUpToDate(church.created_at, now)
-
-      const aStat =
-        expectedAnnual === 0 && annualPaid === 0
-          ? 'N/A'
-          : getPeriodStatus(annualPaid, expectedAnnual)
-      const mStat = getPeriodStatus(monthlyPaid, expectedMonthly)
-
-      let overallStatus = 'Partial'
-      if (aStat === 'Paid' && mStat === 'Paid') overallStatus = 'Paid'
-      else if (aStat === 'Overdue' && mStat === 'Overdue') overallStatus = 'Overdue'
+      const overallStatus = getChurchOverallStatus(church, now)
 
       if (overallStatus === 'Paid') compliant++
       else if (overallStatus === 'Partial') partial++
-      else overdue++
+      else if (overallStatus === 'Overdue') overdue++
+      else na++
     })
 
-    return { total: churches.length, compliant, partial, overdue, na: 0 }
+    return { total: churches.length, compliant, partial, overdue, na }
   } catch (error) {
     console.error('Failed to fetch church stats:', error)
     return { total: 0, compliant: 0, partial: 0, overdue: 0, na: 0 }

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { cn } from '@/lib/utils'
+import { cn, formatCurrency } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -57,14 +57,6 @@ interface Props {
   setPeriodView: (val: 'month' | 'year') => void
   pendingDeletions?: Record<string, { id: string; daysOld: number }>
   hideHeader?: boolean
-}
-
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('en-KE', {
-    style: 'currency',
-    currency: 'KES',
-    maximumFractionDigits: 0,
-  }).format(amount)
 }
 
 export function RegionalTable({
@@ -296,7 +288,7 @@ export function RegionalTable({
               <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent align="start" sideOffset={0}>
-              {['All', 'Paid', 'Partial', 'Overdue'].map(opt => (
+              {['All', 'Paid', 'Partial', 'Overdue', 'N/A'].map(opt => (
                 <SelectItem key={opt} value={opt}>{opt}</SelectItem>
               ))}
             </SelectContent>

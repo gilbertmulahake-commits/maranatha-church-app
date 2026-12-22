@@ -462,6 +462,7 @@ export type ComplianceRow = {
   church_name: string
   region_name: string
   is_defunct: boolean
+  compliant: boolean
   annualStatus: 'Paid' | 'Partial' | 'Overdue'
   monthlyStatus: 'Paid' | 'Partial' | 'Overdue'
   annualPaid: number
@@ -509,6 +510,7 @@ export async function getComplianceReport(): Promise<ComplianceRow[]> {
         church_name: church.church_name,
         region_name: church.region.name,
         is_defunct: church.is_defunct,
+        compliant: c.compliant,
         annualStatus: c.annualStatus,
         monthlyStatus: c.monthlyStatus,
         annualPaid: c.annualPaid,
@@ -815,10 +817,13 @@ export async function getSourceMethodBreakdown(
 
 
 // ────────────────────────────────────────────────────────────────────────────
-// Arrears Aging — Drillable (Unit 18.2.2a)
+// Arrears Aging — Drillable (Unit 18.2.2a; aging semantics rewritten 27F)
 // Per-church gross aging buckets, per ledger. Write-offs disclosed at
-// church level (WriteOff has no ledger attribution). Aging math comes
-// from getAgingBuckets('Annual' / 'Monthly') — never re-derived here.
+// church level (WriteOff has no ledger attribution). Aging is FIFO
+// due-date aging of the current unpaid strict-bucket balance (month-end
+// for Monthly, the due-through month-end for Annual; the current month
+// lands in 0-30). Sum of buckets = gross outstanding per ledger. Math
+// comes from getAgingBuckets('Annual' / 'Monthly') — never re-derived here.
 // ────────────────────────────────────────────────────────────────────────────
 
 export type ArrearsAgingRow = {
