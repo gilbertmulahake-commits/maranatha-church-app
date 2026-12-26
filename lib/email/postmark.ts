@@ -44,3 +44,28 @@ export function getPostmarkFromEmail(): string {
   }
   return from
 }
+
+/**
+ * Broadcast From address (Unit 27D, Part A — per-stream From separation).
+ *
+ * Fail-closed, same as getPostmarkFromEmail: no fallback to the transactional
+ * sender. A missing value fails the dispatch rather than silently sending
+ * broadcasts from the receipts@ alias.
+ */
+export function getBroadcastFromEmail(): string {
+  const from = process.env.POSTMARK_BROADCAST_FROM_EMAIL?.trim()
+  if (!from) {
+    throw new Error(
+      "POSTMARK_BROADCAST_FROM_EMAIL is not set. Configure it in your environment (local .env or Vercel).")
+  }
+  return from
+}
+
+/**
+ * Optional broadcast Reply-To (stream-level env fallback; Part B adds a
+ * per-campaign reply_to that takes precedence). Returns undefined when unset.
+ */
+export function getBroadcastReplyTo(): string | undefined {
+  const replyTo = process.env.POSTMARK_BROADCAST_REPLY_TO?.trim()
+  return replyTo || undefined
+}

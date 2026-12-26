@@ -338,9 +338,16 @@ model BroadcastCampaign {
   body_html     String   // supports {{salutation}}
   segment_type  String   // "ALL_PASTORS" | "ALL_TREASURERS" | "REGION" | "PASTORATE"
   segment_value String?  // region_id or pastorate_id
-  status        String   @default("Sending") // "Sending" | "Completed" | "Failed"
+  status        String   @default("Draft") // "Draft" | "Scheduled" | "Sending" | "Completed" | "Failed" | "Cancelled"
+  scheduled_at  DateTime?
+  reply_to      String?
+  attachments   Json?
+  template_id   String?
+  template      BroadcastTemplate? @relation(fields: [template_id], references: [id], onDelete: SetNull)
   created_by    String
   created_at    DateTime @default(now())
+  sent_at       DateTime?
+  updated_at    DateTime @default(now()) @updatedAt
 
   recipients BroadcastRecipient[]
 
@@ -354,12 +361,15 @@ model BroadcastRecipient {
   campaign      BroadcastCampaign @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
   user_id       String
   email         String
-  status        String    @default("Pending") // "Pending" | "Sent" | "Bounced" | "Failed"
+  status        String    @default("Pending") // "Pending" | "Sending" | "Sent" | "Delivered" | "Bounced" | "Failed"
   error_message String?
   sent_at       DateTime?
+  retry_count   Int       @default(0)
+  claimed_at    DateTime?
 
   @@unique([campaign_id, user_id])
   @@index([status])
+  @@index([campaign_id, status])
 }
 
 model EmailOptOut {
@@ -445,4 +455,18 @@ model AuditLog {
   @@index([actor_id])
   @@index([entity])
   @@index([action])
+}
+
+model BroadcastTemplate {
+  id         String   @id @default(uuid())
+  name       String
+  subject    String
+  body_html  String
+  created_by String
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  campaigns BroadcastCampaign[]
+
+  @@unique([name, created_by])
 }

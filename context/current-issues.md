@@ -93,7 +93,7 @@ The following 13 vulnerabilities remain in the dependency tree after `npm audit 
 - **Do not** add a session-auth gate on `/api/webhooks/kcb` as an interim — the client form has no session and the real bank will not either. Signature verification is the right fix and belongs in Unit 21.
 - **Governing docs:** `architecture.md` § 5 Invariant 1; `progress-tracker.md` → Unit 21 (KCB Sandbox).
 
-## Issue 5 — Broadcast sweep race can produce duplicate emails
+## Issue 5 — Broadcast sweep race can produce duplicate emails — ✅ RESOLVED (Unit 27D Part B, 2026-12-26)
 
 - **Status:** OPEN — known limitation with hardening trigger
 - **Found:** 2026-12-18 (during Unit 27B.2 implementation)
@@ -101,6 +101,7 @@ The following 13 vulnerabilities remain in the dependency tree after `npm audit 
 - **Actual:** `sweepBroadcastCampaigns` (cron `*/5 * * * *`) re-fires `broadcast/queued` for `Sending` campaigns whose `created_at` is older than 5 min with any `Pending` recipient. If a `processBroadcastBatch` run is still in flight when the sweep fires, the batch re-loads the same `Pending` recipients and calls `sendEmailBatch` again — duplicate emails. `BroadcastRecipient` has no claim mechanism: no `retry_count`, no intermediate `Sending` state that would take a recipient out of the `Pending` set before the send.
 - **Trigger to fix (whichever fires first):** (a) any observed duplicate-email event in production; (b) the next broadcast-adjacent schema unit (e.g. 27B.2.1 Finance Admin approval workflow); (c) pre-go-live audit.
 - **Fix design:** add `retry_count Int @default(0)` to `BroadcastRecipient` + claim-on-update before the Postmark call — `updateMany({ where: { id: { in: recipientIds }, status: 'Pending' }, data: { status: 'Sending', retry_count: { increment: 1 } } })` → send only claimed recipients → mark `Sent`/`Failed` on response; revert `Sending → Pending` in the catch so Inngest retries can pick them up. Matches the `NotificationOutbox` retry-count pattern.
+- **Resolution (2026-12-26):** shipped in Unit 27D Part B — `BroadcastRecipient.retry_count` + `claimed_at`, claim-on-update (`Pending → Sending` via `updateMany`), release taxonomy (Sent / transient Pending+retry_count++ / permanent Failed), `reclaimStale` in `sweepBroadcastCampaigns` (10-min stale window), `maybeCompleteCampaign`; `processBroadcastBatch` and `broadcast/batch` removed. Code: `lib/email/broadcast-dispatch.ts` + `processBroadcastCampaign` loop in `lib/inngest/functions.ts`.
 - **Does not block 27B.2 QA:** sweep only fires when a campaign has been `Sending` with `Pending` recipients for 5+ minutes. Normal batches complete in seconds. Documented as a known limitation (not a deferral) — no silent data corruption, no user-facing impact under normal conditions.
 
 ## Issue 6 — `/dashboard/payments` leaked all payments to PASTORATE_PASTOR (RESOLVED 2026-12-21)

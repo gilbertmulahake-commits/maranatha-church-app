@@ -1,10 +1,23 @@
 import { inngest } from './client'
 import { prisma } from '@/lib/prisma'
 import { getPostmarkClient, getPostmarkFromEmail } from '@/lib/email/postmark'
+import { getBroadcastFromEmail, getBroadcastReplyTo } from '@/lib/email/postmark'
+import { buildSalutation, interpolateSalutation } from '@/lib/email/salutation'
+import { buildUnsubscribeUrl } from '@/lib/email/unsubscribe-token'
+import { downloadObject } from '@/lib/storage/broadcast-attachments'
 import { renderEmail } from '@/lib/email/render'
 import { ReceiptEmail } from '@/lib/email/templates/receipt'
 import { StatementEmail } from '@/lib/email/templates/statement'
-import type { Role } from '@prisma/client'
+import {
+  claimPendingRecipients,
+  releaseClaimSent,
+  releaseClaimPermanent,
+  releaseClaimTransient,
+  reclaimStale,
+  maybeCompleteCampaign,
+  ensureRecipientsExist,
+  isTransientPostmarkError,
+} from '@/lib/email/broadcast-dispatch'
 import type {
   EmailReceiptPayload,
   EmailStatementPayload,
@@ -126,60 +139,14 @@ export const sweepPendingOutbox = inngest.createFunction(
   }
 )
 
-// ─── Unit 27B.2 — Broadcast Email fan-out ────────────────────────────────────
-
-/**
- * Salutation engine (Unit 27B.2). Per amended spec:
- *   title + first_name                  → "{title} {first_name}"
- *   title only                          → "{title}"
- *   no title, LOCAL_PASTOR/PASTORATE    → "Pastor {first_name}"
- *   no title, other role, first_name    → "{first_name}"
- *   nothing at all                      → "Friend"
- *
- * One consumer today (processBroadcastBatch). If a preview ever lands in the
- * CreateCampaignDialog, extract to lib/utils/salutation.ts.
- */
-function buildSalutation(user: {
-  title: string | null
-  first_name: string | null
-  role: Role
-}): string {
-  const title = user.title?.trim() || null
-  const first = user.first_name?.trim() || null
-
-  if (title && first) return `${title} ${first}`
-  if (title) return title
-  if (first && (user.role === 'LOCAL_PASTOR' || user.role === 'PASTORATE_PASTOR')) {
-    return `Pastor ${first}`
-  }
-  if (first) return first
-  return 'Friend'
-}
-
-/**
- * Escape an untrusted string before interpolation into an HTML template.
- * `body_html` itself is intentionally NOT escaped (user-authored HTML).
- */
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
-
-async function maybeCompleteCampaign(campaignId: string): Promise<void> {
-  const pendingCount = await prisma.broadcastRecipient.count({
-    where: { campaign_id: campaignId, status: 'Pending' },
-  })
-  if (pendingCount === 0) {
-    await prisma.broadcastCampaign.updateMany({
-      where: { id: campaignId, status: 'Sending' },
-      data: { status: 'Completed' },
-    })
-  }
-}
+// ─── Unit 27D (Part B) — Claim-based broadcast dispatch ──────────────────────
+//
+// Issue 5 fix: the old fan-out (processBroadcastCampaign → broadcast/batch →
+// processBroadcastBatch) had no claim mechanism — the sweep could re-fire
+// while a batch was in flight, re-loading the same Pending recipients and
+// sending duplicates. The new dispatch claims Pending → Sending with
+// claimed_at via updateMany (WHERE status='Pending'), so concurrent
+// invocations cannot double-claim. Sweep recovers stale claims and re-fires.
 
 export const processBroadcastCampaign = inngest.createFunction(
   {
@@ -187,12 +154,11 @@ export const processBroadcastCampaign = inngest.createFunction(
     retries: 3,
     triggers: { event: 'broadcast/queued' },
   },
-  async ({ event, step }) => {
+  async ({ event }) => {
     const campaignId = event.data.campaignId as string
 
     const campaign = await prisma.broadcastCampaign.findUnique({
       where: { id: campaignId },
-      select: { id: true, status: true },
     })
 
     if (!campaign) {
@@ -200,239 +166,296 @@ export const processBroadcastCampaign = inngest.createFunction(
       return { campaignId, error: 'campaign not found' }
     }
 
-    if (campaign.status === 'Completed' || campaign.status === 'Failed') {
+    if (campaign.status !== 'Sending') {
       return { campaignId, skipped: true, status: campaign.status }
     }
 
-    const pending = await prisma.broadcastRecipient.findMany({
-      where: { campaign_id: campaignId, status: 'Pending' },
-      select: { id: true },
-      orderBy: { id: 'asc' },
-    })
+    // Scheduled campaigns transition Scheduled → Sending in the sweep and
+    // never create recipient rows at schedule time (opt-outs between schedule
+    // and dispatch must be respected). The send-now path creates rows in
+    // dispatchBroadcastCampaign — for that path this call is a no-op.
+    await ensureRecipientsExist(campaignId)
 
-    if (pending.length === 0) {
-      await maybeCompleteCampaign(campaignId)
-      return { campaignId, batches: 0, completed: true }
-    }
+    const broadcastFrom = getBroadcastFromEmail()
+    const broadcastReplyTo = getBroadcastReplyTo()
 
-    const CHUNK_SIZE = 100
-    const chunks: string[][] = []
-    for (let i = 0; i < pending.length; i += CHUNK_SIZE) {
-      chunks.push(pending.slice(i, i + CHUNK_SIZE).map(r => r.id))
-    }
+    let totalSent = 0
+    let totalFailed = 0
+    let totalUnmapped = 0
+    let totalOrphans = 0
+    let batches = 0
 
-    await step.sendEvent(
-      'spawn-batches',
-      chunks.map(chunk => ({
-        name: 'broadcast/batch',
-        data: { campaignId, recipientIds: chunk },
-      }))
-    )
+    while (true) {
+      const claimed = await claimPendingRecipients(campaignId, 100)
+      if (claimed.length === 0) break
+      batches += 1
 
-    return { campaignId, batches: chunks.length, recipientCount: pending.length }
-  }
-)
-
-export const processBroadcastBatch = inngest.createFunction(
-  {
-    id: 'process-broadcast-batch',
-    retries: 3,
-    concurrency: { limit: 5 },
-    triggers: { event: 'broadcast/batch' },
-  },
-  async ({ event }) => {
-    const campaignId = event.data.campaignId as string
-    const recipientIds = event.data.recipientIds as string[]
-
-    const campaign = await prisma.broadcastCampaign.findUnique({
-      where: { id: campaignId },
-    })
-
-    if (!campaign) {
-      console.error(`processBroadcastBatch: campaign ${campaignId} not found`)
-      return { campaignId, processed: 0, error: 'campaign not found' }
-    }
-
-    const recipients = await prisma.broadcastRecipient.findMany({
-      where: { id: { in: recipientIds }, status: 'Pending' },
-    })
-
-    if (recipients.length === 0) {
-      await maybeCompleteCampaign(campaignId)
-      return { campaignId, processed: 0 }
-    }
-
-    const userIds = Array.from(new Set(recipients.map(r => r.user_id)))
-    const users = await prisma.user.findMany({
-      where: { id: { in: userIds } },
-      select: { id: true, title: true, first_name: true, role: true },
-    })
-    const userMap = new Map(users.map(u => [u.id, u]))
-
-    type EmailBatchItem = {
-      From: string
-      To: string
-      Subject: string
-      HtmlBody: string
-      MessageStream: string
-    }
-
-    const payloads: EmailBatchItem[] = []
-    // Parallel array — payloads[i] belongs to payloadRecipientIds[i]. Primary
-    // response mapping (see below) zips by index; this array is the reliable
-    // link between a Postmark response and its BroadcastRecipient row.
-    const payloadRecipientIds: string[] = []
-    // Fallback lookup for the (defensive) response-length-mismatch path.
-    const recipientIdByEmail = new Map<string, string>()
-    const orphanRecipientIds: string[] = []
-
-    for (const r of recipients) {
-      const user = userMap.get(r.user_id)
-      if (!user) {
-        // Orphan — User row deleted after campaign creation. Mark Failed so
-        // the sweep doesn't keep re-queueing them forever.
-        orphanRecipientIds.push(r.id)
-        continue
-      }
-      const salutation = buildSalutation(user)
-      const html = campaign.body_html.replace(
-        /\{\{\s*salutation\s*\}\}/g,
-        escapeHtml(salutation)
-      )
-      payloads.push({
-        From: getPostmarkFromEmail(),
-        To: r.email,
-        Subject: campaign.subject,
-        HtmlBody: html,
-        MessageStream: 'broadcast',
+      // Re-check status before each batch — cancel-in-flight path. A cancel
+      // flips status → Cancelled; on detecting that, release claims as
+      // permanent failures (the campaign will not resume) and stop.
+      const fresh = await prisma.broadcastCampaign.findUnique({
+        where: { id: campaignId },
+        select: { status: true, subject: true, body_html: true, reply_to: true, attachments: true },
       })
-      payloadRecipientIds.push(r.id)
-      recipientIdByEmail.set(r.email.toLowerCase(), r.id)
-    }
-
-    if (orphanRecipientIds.length > 0) {
-      await prisma.broadcastRecipient.updateMany({
-        where: { id: { in: orphanRecipientIds } },
-        data: { status: 'Failed', error_message: 'User row no longer exists' },
-      })
-    }
-
-    if (payloads.length === 0) {
-      await maybeCompleteCampaign(campaignId)
-      return { campaignId, processed: 0, orphans: orphanRecipientIds.length }
-    }
-
-    // Batch-level failures (network, auth, rate limit) → throw, Inngest retries.
-    // Recipients stay Pending; the sweep is the safety net after retries exhaust.
-    const responses = await getPostmarkClient().sendEmailBatch(payloads)
-
-    // Postmark's sendEmailBatch preserves input order in the response per
-    // their API contract (server-side "messages" array, one entry per input).
-    // PRIMARY mapping: index-based zip (payloadRecipientIds[i] ↔ responses[i]).
-    // FALLBACK: To-address lookup — only fires if the response length diverges
-    // from the payload length, which would mean the API contract broke. In that
-    // case we log loudly rather than silently dropping recipients.
-    if (responses.length !== payloads.length) {
-      console.error(
-        `processBroadcastBatch: Postmark response length mismatch for campaign ${campaignId} — sent ${payloads.length}, received ${responses.length}; falling back to To-address matching for unmapped entries`
-      )
-    }
-
-    const now = new Date()
-    let sentCount = 0
-    let failedCount = 0
-    let unmappedCount = 0
-
-    for (let i = 0; i < responses.length; i++) {
-      const resp = responses[i]
-      const toAddress = resp.To?.toLowerCase()
-      const recipientId =
-        payloadRecipientIds[i] ??
-        (toAddress ? recipientIdByEmail.get(toAddress) : undefined)
-
-      if (!recipientId) {
-        unmappedCount++
-        console.error(
-          `processBroadcastBatch: cannot map Postmark response to a BroadcastRecipient (campaign=${campaignId}, index=${i}, To=${resp.To ?? '<undefined>'}, ErrorCode=${resp.ErrorCode}, Message=${resp.Message})`
+      if (!fresh || fresh.status !== 'Sending') {
+        await releaseClaimPermanent(
+          claimed.map(r => r.id),
+          `Campaign ${fresh?.status ?? 'deleted'}`
         )
+        break
+      }
+
+      const userIds = Array.from(new Set(claimed.map(r => r.user_id)))
+      const users = await prisma.user.findMany({
+        where: { id: { in: userIds } },
+        select: { id: true, title: true, first_name: true, role: true },
+      })
+      const userMap = new Map(users.map(u => [u.id, u]))
+
+      type EmailBatchItem = {
+        From: string
+        To: string
+        Subject: string
+        HtmlBody: string
+        MessageStream: string
+        ReplyTo?: string
+        Headers?: { Name: string; Value: string }[]
+        Metadata?: Record<string, string>
+        Attachments?: { Name: string; Content: string; ContentType: string; ContentID: string | null }[]
+      }
+
+      type PostmarkAttachment = { Name: string; Content: string; ContentType: string; ContentID: string | null }
+      let postmarkAttachments: PostmarkAttachment[] = []
+      if (Array.isArray(fresh.attachments) && fresh.attachments.length > 0) {
+        try {
+          const metas = fresh.attachments as unknown as Array<{
+            storage_path: string
+            filename: string
+            content_type: string
+            cid?: string | null
+          }>
+          const built: PostmarkAttachment[] = []
+          for (const a of metas) {
+            const { bytes, contentType } = await downloadObject(a.storage_path)
+            built.push({
+              Name: a.filename,
+              Content: bytes.toString('base64'),
+              ContentType: a.content_type || contentType,
+              ContentID: a.cid ?? null,
+            })
+          }
+          postmarkAttachments = built
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Attachment download failed'
+          await releaseClaimTransient(claimed.map(r => r.id), msg)
+          throw err
+        }
+      }
+
+      const payloads: EmailBatchItem[] = []
+      const payloadRecipientIds: string[] = []
+      const recipientIdByEmail = new Map<string, string>()
+      const orphanRecipientIds: string[] = []
+
+      for (const r of claimed) {
+        const user = userMap.get(r.user_id)
+        if (!user) {
+          orphanRecipientIds.push(r.id)
+          continue
+        }
+        const salutation = buildSalutation(user)
+        const unsubscribeUrl = buildUnsubscribeUrl(campaignId, r.email)
+        const footer = "<p style=\"font-size:12px;color:#64748b;margin-top:24px;\">You are receiving this as part of Maranatha Faith Assemblies Kenya communications. <a href=\"" + unsubscribeUrl + "\">Unsubscribe</a>.</p>"
+        const html = interpolateSalutation(fresh.body_html, salutation) + footer
+        const replyTo = fresh.reply_to || broadcastReplyTo
+        payloads.push({
+          From: broadcastFrom,
+          To: r.email,
+          Subject: fresh.subject,
+          HtmlBody: html,
+          MessageStream: 'broadcast',
+          ...(replyTo ? { ReplyTo: replyTo } : {}),
+          Headers: [
+            { Name: 'List-Unsubscribe', Value: '<' + unsubscribeUrl + '>' },
+            { Name: 'List-Unsubscribe-Post', Value: 'List-Unsubscribe=One-Click' },
+          ],
+          Metadata: { campaign_id: campaignId },
+          ...(postmarkAttachments.length > 0 ? { Attachments: postmarkAttachments } : {}),
+        })
+        payloadRecipientIds.push(r.id)
+        recipientIdByEmail.set(r.email.toLowerCase(), r.id)
+      }
+
+      if (orphanRecipientIds.length > 0) {
+        await releaseClaimPermanent(orphanRecipientIds, 'User row no longer exists')
+        totalOrphans += orphanRecipientIds.length
+      }
+
+      if (payloads.length === 0) {
+        // All claimed were orphans — continue to the next claim loop.
         continue
       }
 
-      if (resp.ErrorCode === 0) {
-        await prisma.broadcastRecipient.update({
-          where: { id: recipientId },
-          data: { status: 'Sent', sent_at: now, error_message: null },
-        })
-        sentCount++
-      } else {
-        await prisma.broadcastRecipient.update({
-          where: { id: recipientId },
-          data: {
-            status: 'Failed',
-            error_message: `${resp.ErrorCode}: ${resp.Message}`.slice(0, 500),
-          },
-        })
-        failedCount++
+      // Batch-level failures (network, auth, rate limit at API level) throw.
+      // Release claims transient so the retry picks them up immediately, then
+      // rethrow so Inngest retries the whole function.
+      let responses
+      try {
+        responses = await getPostmarkClient().sendEmailBatch(payloads)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Batch send failed'
+        await releaseClaimTransient(payloadRecipientIds, msg)
+        throw err
       }
+
+      if (responses.length !== payloads.length) {
+        console.error(
+          `processBroadcastCampaign: Postmark response length mismatch (campaign=${campaignId}, sent=${payloads.length}, received=${responses.length}); falling back to To-address matching`
+        )
+      }
+
+      const sentIds: string[] = []
+      const permanentFails: Array<{ id: string; error: string }> = []
+      const transientByError = new Map<string, string[]>()
+      let batchUnmapped = 0
+
+      for (let i = 0; i < responses.length; i++) {
+        const resp = responses[i]
+        const toAddress = resp.To?.toLowerCase()
+        const recipientId =
+          payloadRecipientIds[i] ??
+          (toAddress ? recipientIdByEmail.get(toAddress) : undefined)
+
+        if (!recipientId) {
+          batchUnmapped += 1
+          console.error(
+            `processBroadcastCampaign: unmapped response (campaign=${campaignId}, index=${i}, To=${resp.To ?? '<undefined>'}, ErrorCode=${resp.ErrorCode}, Message=${resp.Message})`
+          )
+          continue
+        }
+        if (resp.ErrorCode === 0) {
+          sentIds.push(recipientId)
+        } else {
+          const msg = `${resp.ErrorCode}: ${resp.Message}`.slice(0, 500)
+          if (isTransientPostmarkError(resp.ErrorCode)) {
+            const arr = transientByError.get(msg) ?? []
+            arr.push(recipientId)
+            transientByError.set(msg, arr)
+          } else {
+            permanentFails.push({ id: recipientId, error: msg })
+          }
+        }
+      }
+
+      if (sentIds.length > 0) {
+        await releaseClaimSent(sentIds)
+        totalSent += sentIds.length
+      }
+
+      if (permanentFails.length > 0) {
+        for (const f of permanentFails) {
+          await releaseClaimPermanent([f.id], f.error)
+        }
+        totalFailed += permanentFails.length
+      }
+
+      if (transientByError.size > 0) {
+        for (const [errMsg, ids] of transientByError) {
+          await releaseClaimTransient(ids, errMsg)
+        }
+        for (const ids of transientByError.values()) {
+          totalFailed += ids.length
+        }
+      }
+
+      totalUnmapped += batchUnmapped
     }
 
     await maybeCompleteCampaign(campaignId)
 
     return {
       campaignId,
-      processed: responses.length,
-      sent: sentCount,
-      failed: failedCount,
-      unmapped: unmappedCount,
-      orphans: orphanRecipientIds.length,
+      batches,
+      sent: totalSent,
+      failed: totalFailed,
+      unmapped: totalUnmapped,
+      orphans: totalOrphans,
     }
   }
 )
 
-/**
- * Safety-net sweep for broadcast campaigns. Every 5 min, finds campaigns in
- * `Sending` with at least one `Pending` recipient whose campaign is older
- * than 5 minutes, and re-fires `broadcast/queued`.
- *
- * NOTE: `BroadcastRecipient` has no `created_at` column — campaign and
- * recipients are created in the same transaction, so campaign.created_at is
- * the correct proxy for "recipient older than 5 min".
- *
- * ⚠ Known race: if the sweep refires while a batch is still in flight, the
- * batch will re-load the same Pending recipients and send duplicate emails.
- * No claim mechanism exists in the schema (no retry_count, no intermediate
- * state). Logged for Step 12 — see progress-tracker / current-issues.
- */
 export const sweepBroadcastCampaigns = inngest.createFunction(
   {
     id: 'sweep-broadcast-campaigns',
     triggers: { cron: '*/5 * * * *' },
   },
   async () => {
-    const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000)
+    const results: string[] = []
 
-    const stuck = await prisma.broadcastCampaign.findMany({
+    // 1. Due schedules — flip Scheduled → Sending, fire broadcast/queued.
+    const now = new Date()
+    const due = await prisma.broadcastCampaign.findMany({
       where: {
-        status: 'Sending',
-        created_at: { lt: fiveMinutesAgo },
-        recipients: { some: { status: 'Pending' } },
+        status: 'Scheduled',
+        scheduled_at: { lte: now },
       },
+      take: 50,
+      orderBy: { scheduled_at: 'asc' },
+      select: { id: true },
+    })
+
+    for (const c of due) {
+      try {
+        const claimResult = await prisma.broadcastCampaign.updateMany({
+          where: { id: c.id, status: 'Scheduled' },
+          data: { status: 'Sending' },
+        })
+        if (claimResult.count === 0) continue
+        await inngest.send({
+          name: 'broadcast/queued',
+          data: { campaignId: c.id },
+        })
+        results.push(`scheduled:${c.id}`)
+      } catch (err) {
+        console.error(`sweepBroadcastCampaigns: scheduled dispatch failed for ${c.id}:`, err)
+        results.push(`sched-err:${c.id}`)
+      }
+    }
+
+    // 2. Stale-claim recovery + safety-net requeue for Sending campaigns.
+    const sending = await prisma.broadcastCampaign.findMany({
+      where: { status: 'Sending' },
       take: 50,
       orderBy: { created_at: 'asc' },
       select: { id: true },
     })
 
-    const results: string[] = []
-    for (const campaign of stuck) {
+    for (const c of sending) {
       try {
-        await inngest.send({
-          name: 'broadcast/queued',
-          data: { campaignId: campaign.id },
+        const { recovered, failed } = await reclaimStale(c.id)
+
+        const pendingCount = await prisma.broadcastRecipient.count({
+          where: { campaign_id: c.id, status: 'Pending' },
         })
-        results.push(`requeued:${campaign.id}`)
+
+        if (recovered > 0 || pendingCount > 0) {
+          await inngest.send({
+            name: 'broadcast/queued',
+            data: { campaignId: c.id },
+          })
+          results.push(`requeued:${c.id}`)
+        } else {
+          // No Pending and no fresh stale recovery — either an in-flight
+          // batch (Sending rows exist → maybeCompleteCampaign is a no-op) or
+          // all rows are terminal (flip to Completed + sent_at).
+          await maybeCompleteCampaign(c.id)
+          results.push(
+            failed > 0 ? `stale-exhausted:${c.id}:${failed}` : `checked:${c.id}`
+          )
+        }
       } catch (err) {
-        console.error(`sweepBroadcastCampaigns: requeue failed for ${campaign.id}:`, err)
-        results.push(`error:${campaign.id}`)
+        console.error(`sweepBroadcastCampaigns: sweep failed for ${c.id}:`, err)
+        results.push(`err:${c.id}`)
       }
     }
 
