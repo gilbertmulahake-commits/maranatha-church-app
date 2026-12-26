@@ -1,11 +1,10 @@
-import { Suspense } from 'react'
-import { connection } from 'next/server'
-import { redirect } from 'next/navigation'
-import { prisma } from '@/lib/prisma'
-import { verifyCommunicationsAccess } from '@/lib/auth/guards'
-import { getCampaigns } from '@/lib/actions/communication-actions'
-import { CampaignTable } from '@/components/communications/campaign-table'
-import { Skeleton } from '@/components/ui/skeleton'
+import { Suspense } from "react"
+import { connection } from "next/server"
+import { redirect } from "next/navigation"
+import { verifyCommunicationsAccess } from "@/lib/auth/guards"
+import { getCampaigns } from "@/lib/actions/communication-actions"
+import { CampaignTable } from "@/components/communications/campaign-table"
+import { Skeleton } from "@/components/ui/skeleton"
 
 export const instant = false
 
@@ -19,13 +18,7 @@ export default function CommunicationsPage() {
         </p>
       </div>
 
-      <Suspense
-        fallback={
-          <div className="space-y-xl">
-            <Skeleton className="h-[600px] rounded-xl" />
-          </div>
-        }
-      >
+      <Suspense fallback={<div className="space-y-xl"><Skeleton className="h-[600px] rounded-xl" /></div>}>
         <CommunicationsContent />
       </Suspense>
     </div>
@@ -38,20 +31,11 @@ async function CommunicationsContent() {
   try {
     await verifyCommunicationsAccess()
   } catch {
-    redirect('/dashboard')
+    redirect("/dashboard")
   }
 
-  const [campaigns, regions, pastorates] = await Promise.all([
-    getCampaigns(),
-    prisma.region.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } }),
-    prisma.pastorate.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } }),
-  ])
+  const campaigns = await getCampaigns()
 
-  return (
-    <CampaignTable
-      campaigns={campaigns}
-      regions={regions}
-      pastorates={pastorates}
-    />
-  )
+  return <CampaignTable campaigns={campaigns} />
 }
+

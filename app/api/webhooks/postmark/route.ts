@@ -12,6 +12,7 @@ const postmarkWebhookSchema = z.object({
   Recipient: z.string().min(1).optional(),
   BouncedAt: z.string().optional(),
   Details: z.string().optional(),
+  Metadata: z.object({ campaign_id: z.string().optional() }).optional(),
 })
 
 function timingSafeEqualStr(a: string, b: string): boolean {
@@ -61,6 +62,8 @@ export async function POST(request: Request) {
       await handleBounce(payload.Email ?? payload.Recipient, false, payload.ID)
     } else if (payload.Type === 'SpamComplaint') {
       await handleComplaint(payload.Email ?? payload.Recipient, payload.ID)
+    } else if (payload.Type === 'Delivery') {
+      await handleDelivery(payload.Email ?? payload.Recipient, payload.Metadata?.campaign_id)
     }
   } catch (err) {
     // Log the error.
@@ -164,4 +167,33 @@ async function handleComplaint(
   console.log(
     `Postmark SpamComplaint recorded for ${email} (recipient ${recipient.id}, postmark ID ${postmarkId ?? 'n/a'})`
   )
+}
+
+/**
+ * Unit 27D Part A: Postmark Delivery event -> Sent becomes Delivered.
+ * Idempotent (Sent-only); no audit (no authenticated actor).
+ */
+async function handleDelivery(email: string | undefined, campaignId: string | undefined) {
+  if (!email) {
+    console.error("Postmark Delivery without Email/Recipient - ignoring")
+    return
+  }
+
+  if (campaignId) {
+    await prisma.broadcastRecipient.updateMany({
+      where: { email, campaign_id: campaignId, status: "Sent" },
+      data: { status: "Delivered" },
+    })
+    return
+  }
+
+  // No campaign metadata - fall back to the most recent Sent recipient.
+  const recipient = await prisma.broadcastRecipient.findFirst({
+    where: { email, status: "Sent" },
+    orderBy: { sent_at: "desc" },
+    select: { id: true },
+  })
+  if (recipient) {
+    await prisma.broadcastRecipient.update({ where: { id: recipient.id }, data: { status: "Delivered" } })
+  }
 }

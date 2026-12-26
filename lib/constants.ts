@@ -43,6 +43,10 @@ export const ARREARS_90PLUS_ESCALATION_PCT = 25
 export const DASHBOARD_TREND_MONTHS = 6
 export const DASHBOARD_WEEK_DAYS = 7
 
+// Broadcast email (Unit 27D, Part A) — audience size above which the composer
+// requires a typed SEND confirmation before dispatch.
+export const BROADCAST_LARGE_AUDIENCE_CONFIRM = 100
+
 // SLA Limits for Unmatched Payments
 export const SLA_YELLOW_DAYS = 7
 export const SLA_RED_DAYS = 30

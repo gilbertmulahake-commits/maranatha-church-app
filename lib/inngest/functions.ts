@@ -1,10 +1,12 @@
 import { inngest } from './client'
 import { prisma } from '@/lib/prisma'
 import { getPostmarkClient, getPostmarkFromEmail } from '@/lib/email/postmark'
+import { getBroadcastFromEmail, getBroadcastReplyTo } from '@/lib/email/postmark'
+import { buildSalutation, interpolateSalutation } from '@/lib/email/salutation'
+import { buildUnsubscribeUrl } from '@/lib/email/unsubscribe-token'
 import { renderEmail } from '@/lib/email/render'
 import { ReceiptEmail } from '@/lib/email/templates/receipt'
 import { StatementEmail } from '@/lib/email/templates/statement'
-import type { Role } from '@prisma/client'
 import type {
   EmailReceiptPayload,
   EmailStatementPayload,
@@ -128,47 +130,6 @@ export const sweepPendingOutbox = inngest.createFunction(
 
 // ─── Unit 27B.2 — Broadcast Email fan-out ────────────────────────────────────
 
-/**
- * Salutation engine (Unit 27B.2). Per amended spec:
- *   title + first_name                  → "{title} {first_name}"
- *   title only                          → "{title}"
- *   no title, LOCAL_PASTOR/PASTORATE    → "Pastor {first_name}"
- *   no title, other role, first_name    → "{first_name}"
- *   nothing at all                      → "Friend"
- *
- * One consumer today (processBroadcastBatch). If a preview ever lands in the
- * CreateCampaignDialog, extract to lib/utils/salutation.ts.
- */
-function buildSalutation(user: {
-  title: string | null
-  first_name: string | null
-  role: Role
-}): string {
-  const title = user.title?.trim() || null
-  const first = user.first_name?.trim() || null
-
-  if (title && first) return `${title} ${first}`
-  if (title) return title
-  if (first && (user.role === 'LOCAL_PASTOR' || user.role === 'PASTORATE_PASTOR')) {
-    return `Pastor ${first}`
-  }
-  if (first) return first
-  return 'Friend'
-}
-
-/**
- * Escape an untrusted string before interpolation into an HTML template.
- * `body_html` itself is intentionally NOT escaped (user-authored HTML).
- */
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
-
 async function maybeCompleteCampaign(campaignId: string): Promise<void> {
   const pendingCount = await prisma.broadcastRecipient.count({
     where: { campaign_id: campaignId, status: 'Pending' },
@@ -275,8 +236,13 @@ export const processBroadcastBatch = inngest.createFunction(
       Subject: string
       HtmlBody: string
       MessageStream: string
+      ReplyTo?: string
+      Headers?: { Name: string; Value: string }[]
+      Metadata?: Record<string, string>
     }
 
+    const broadcastFrom = getBroadcastFromEmail()
+    const broadcastReplyTo = getBroadcastReplyTo()
     const payloads: EmailBatchItem[] = []
     // Parallel array — payloads[i] belongs to payloadRecipientIds[i]. Primary
     // response mapping (see below) zips by index; this array is the reliable
@@ -290,21 +256,26 @@ export const processBroadcastBatch = inngest.createFunction(
       const user = userMap.get(r.user_id)
       if (!user) {
         // Orphan — User row deleted after campaign creation. Mark Failed so
-        // the sweep doesn't keep re-queueing them forever.
+        // the sweep does not keep re-queueing them forever.
         orphanRecipientIds.push(r.id)
         continue
       }
       const salutation = buildSalutation(user)
-      const html = campaign.body_html.replace(
-        /\{\{\s*salutation\s*\}\}/g,
-        escapeHtml(salutation)
-      )
+      const unsubscribeUrl = buildUnsubscribeUrl(campaignId, r.email)
+      const footer = "<p style=\"font-size:12px;color:#64748b;margin-top:24px;\">You are receiving this as part of Maranatha Faith Assemblies Kenya communications. <a href=\"" + unsubscribeUrl + "\">Unsubscribe</a>.</p>"
+      const html = interpolateSalutation(campaign.body_html, salutation) + footer
       payloads.push({
-        From: getPostmarkFromEmail(),
+        From: broadcastFrom,
         To: r.email,
         Subject: campaign.subject,
         HtmlBody: html,
-        MessageStream: 'broadcast',
+        MessageStream: "broadcast",
+        ...(broadcastReplyTo ? { ReplyTo: broadcastReplyTo } : {}),
+        Headers: [
+          { Name: "List-Unsubscribe", Value: "<" + unsubscribeUrl + ">" },
+          { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" },
+        ],
+        Metadata: { campaign_id: campaignId },
       })
       payloadRecipientIds.push(r.id)
       recipientIdByEmail.set(r.email.toLowerCase(), r.id)
