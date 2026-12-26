@@ -2,7 +2,7 @@
 
 ## Goal
 
-Transform the broadcast email unit (27B.2) into an enterprise-grade communications system: a full-page rich-text composer with merge-field insertion, rendered preview, and test send; audience preview with opt-out visibility before dispatch; recipient-facing one-click unsubscribe (RFC 8058) with `List-Unsubscribe` headers; draft / send-now / schedule / cancel lifecycle; claim-based reliable dispatch that fixes the sweep double-send race (Issue 5); a campaign detail page with per-recipient status, retry, and export; and attachment + inline-image support stored privately in Supabase Storage. **Part A ships with zero migrations; Part B ships one migration** (`add_broadcast_enterprise_fields`).
+Transform the broadcast email unit (27B.2) into an enterprise-grade communications system: a full-page rich-text composer with merge-field insertion, rendered preview, and test send; audience preview with opt-out visibility before dispatch; recipient-facing one-click unsubscribe (RFC 8058) with `List-Unsubscribe` headers; draft / send-now / schedule / cancel lifecycle; claim-based reliable dispatch that fixes the sweep double-send race (Issue 5); a campaign detail page with per-recipient status (incl. confirmed Delivery), retry, and export; a template library; and attachment + inline-image support stored privately in Supabase Storage. **Part A ships with zero migrations; Part B ships one migration** (`add_broadcast_enterprise_fields`).
 
 ## Design
 
@@ -38,6 +38,8 @@ Transitions: `Draft → Sending` (send now) | `Draft → Scheduled` (Part B) | D
 
 `BroadcastRecipient.status` values: `Pending | Sending | Sent | Bounced | Failed` (`Sending` starts being used in Part B).
 
+**Delivery confirmation (Part A):** `Sent` means Postmark accepted the message. The Postmark `Delivery` webhook event flips `Sent → Delivered` (from `Sent` only; idempotent via `status = Sent`-only matching, same pattern as the existing bounce handling). The detail page funnel shows Delivered so "delivered vs not" is answered truthfully.
+
 
 ### Routes and navigation
 - `/dashboard/communications` — campaign history (existing). Changes: the New Campaign button navigates to `/dashboard/communications/new` (the dialog is removed); the subject links to the detail page; Draft rows expose Edit + Delete; status badges add Draft, Scheduled, Cancelled.
@@ -67,7 +69,7 @@ Transitions: `Draft → Sending` (send now) | `Draft → Scheduled` (Part B) | D
 - `lib/email/sanitize.ts` → `sanitizeBroadcastHtml(html)` using `sanitize-html`: tags `p br strong b em i u s a ul ol li h2 h3 blockquote hr span div img`; attrs: `a[href,title,target,rel]`, `img[src,alt,width,height,cid]`; schemes `http, https, mailto` (Part B adds `cid:` for `img[src]`). The literal `{{salutation}}` is plain text and survives; the salutation value is HTML-escaped at interpolation (existing behaviour). Applied on save; never re-authored at dispatch.
 
 ### Part B design — reliability, scheduling, attachments
-- **Migration `add_broadcast_enterprise_fields`:** `BroadcastCampaign` += `scheduled_at DateTime?`, `reply_to String?`, `attachments Json?`, `sent_at DateTime?`, `updated_at DateTime @updatedAt`; `status` default becomes `Draft`. `BroadcastRecipient` += `retry_count Int @default(0)`, `claimed_at DateTime?`, ``index([campaign_id, status])`.
+- **Migration `add_broadcast_enterprise_fields`:** `BroadcastCampaign` += `scheduled_at DateTime?`, `reply_to String?`, `attachments Json?`, `sent_at DateTime?`, `updated_at DateTime @updatedAt`; `status` default becomes `Draft`. `BroadcastRecipient` += `retry_count Int @default(0)`, `claimed_at DateTime?`, ``index([campaign_id, status])`. **New model** `BroadcastTemplate { id, name, subject, body_html, created_by, created_at, updated_at }`; `BroadcastCampaign.template_id String?` (FK `onDelete: SetNull`).
 - **New constants (`lib/constants.ts`):** `BROADCAST_MAX_RETRIES = 3`, `BROADCAST_CLAIM_STALE_MINUTES = 10`, `BROADCAST_LARGE_AUDIENCE_CONFIRM = 100`, `BROADCAST_SCHEDULE_MIN_LEAD_MINUTES = 5`, `BROADCAST_ATTACHMENT_MAX_BYTES = 5242880`, `BROADCAST_ATTACHMENT_MAX_COUNT = 5`, `BROADCAST_ATTACHMENT_TOTAL_MAX_BYTES = 15728640`, `BROADCAST_ATTACHMENT_ALLOWED_MIME = [application/pdf, image/png, image/jpeg]`.
 - **Claim-based dispatch (fixes Issue 5):** `processBroadcastCampaign` claims `Pending → Sending` with `claimed_at = now()` via `updateMany` (where campaign status is `Sending`), loads only claimed rows, slices 100 per batch. Transient failures (5xx / 429 / network) revert to `Pending` with `retry_count + 1` while `retry_count < BROADCAST_MAX_RETRIES`, else `Failed`; permanent (4xx non-429) → `Failed` with `error_message`. Campaign `Completed` + `sent_at` when no `Pending`/`Sending` rows remain.
 - **Sweep rewrite (`sweepBroadcastCampaigns`):** (a) stale claims — `Sending` rows with `claimed_at < now − BROADCAST_CLAIM_STALE_MINUTES` revert to `Pending` (or `Failed` when retries exhausted) and re-fire `broadcast/queued`; the 27B.2 `campaign.created_at` age proxy is removed; (b) due schedules — `Scheduled` campaigns with `scheduled_at <= now` flip to `Sending` and fire `broadcast/queued`.
@@ -76,11 +78,10 @@ Transitions: `Draft → Sending` (send now) | `Draft → Scheduled` (Part B) | D
 - **Composer Part B:** Schedule datetime field (min lead `BROADCAST_SCHEDULE_MIN_LEAD_MINUTES`), Reply-To field, attachment list with upload/remove, inline image insert, Schedule and Unschedule/Cancel buttons on the detail page, Retry failed action with count.
 
 ### Audit events
-- `BROADCAST_CAMPAIGN_CREATED` (existing) · `BROADCAST_CAMPAIGN_UPDATED` (draft save) · `BROADCAST_CAMPAIGN_DISPATCHED` (send now) · `BROADCAST_CAMPAIGN_SCHEDULED` · `BROADCAST_CAMPAIGN_UNSCHEDULED` · `BROADCAST_CAMPAIGN_CANCELLED` · `BROADCAST_CAMPAIGN_DELETED` · `BROADCAST_TEST_SENT` · `BROADCAST_RECIPIENTS_RETRIED`. Post-commit per `architecture.md` § 8. Include `subject`, `segment_type`, `segment_value`, `recipient_count` and — for `DISPATCHED` — `body_hash` (sha256 of the sanitized body) as the forensic snapshot.
+- `BROADCAST_CAMPAIGN_CREATED` (existing) · `BROADCAST_CAMPAIGN_UPDATED` (draft save) · `BROADCAST_CAMPAIGN_DISPATCHED` (send now) · `BROADCAST_CAMPAIGN_SCHEDULED` · `BROADCAST_CAMPAIGN_UNSCHEDULED` · `BROADCAST_CAMPAIGN_CANCELLED` · `BROADCAST_CAMPAIGN_DELETED` · `BROADCAST_TEST_SENT` · `BROADCAST_RECIPIENTS_RETRIED` · `BROADCAST_TEMPLATE_CREATED` / `UPDATED` / `DELETED`. (The Postmark `Delivery` webhook is NOT audited — no authenticated actor; the `BroadcastRecipient.status = Delivered` row is the durable record, same precedent as bounce handling.) Post-commit per `architecture.md` § 8. Include `subject`, `segment_type`, `segment_value`, `recipient_count` and — for `DISPATCHED` — `body_hash` (sha256 of the sanitized body) as the forensic snapshot.
 
 ### Out of scope (explicit)
-- Notification centre (undefined in the build plan — needs its own brief).
-- Template library (needs a `BroadcastTemplate` model → a future 27D.2).
+- Notification centre (undefined in the build plan — needs its own brief; delivery visibility is answered by the campaign detail page + confirmed Delivery status, not an inbox).
 - Open/click tracking (Postmark stream settings + event ingestion → its own unit).
 - Finance-Admin four-eyes for broadcasts (27B.2.1 — trigger not met).
 - Bounce-rate auto-pause (product rule needing a client-agreed threshold; the detail page shows a deliverability warning banner only).
@@ -126,6 +127,7 @@ Transitions: `Draft → Sending` (send now) | `Draft → Scheduled` (Part B) | D
 - `app/api/unsubscribe/route.ts` — `GET` (verify → confirm page HTML; invalid → 400), `POST` (verify → `EmailOptOut.upsert` → 200). Public path in `proxy.ts`.
 - `lib/inngest/functions.ts` — in `processBroadcastBatch`: per recipient, append the unsubscribe footer to `body_html` (after salutation interpolation), set `Headers` `List-Unsubscribe` / `List-Unsubscribe-Post`, use `getBroadcastFromEmail()` and `getBroadcastReplyTo()`; fail the batch with a clear error if the secret is missing (fail-closed).
 - `lib/inngest/functions.ts` — remove the local `buildSalutation` (import from `lib/email/salutation.ts`).
+- `app/api/webhooks/postmark/route.ts` — add a `Delivery` event branch: match `BroadcastRecipient` by `email + campaign` (Postmark Metadata carries campaign_id — include `Metadata: { campaign_id }` on broadcast sends), then `updateMany({ where: { campaign_id, email, status: Sent }, data: { status: Delivered } })` (idempotent; `Sent`-only). No audit (no actor). Unknown event types keep the existing 200 ack.
 
 ### Part B — reliability, scheduling, attachments (one migration)
 
@@ -152,17 +154,26 @@ Transitions: `Draft → Sending` (send now) | `Draft → Scheduled` (Part B) | D
 - Dispatch builds Postmark `Attachments` from the JSON metadata + storage objects (base64 `Content`, `ContentType`, `ContentID` when `cid` present).
 - Composer Part B UI: `components/communications/attachment-list.tsx` (upload/remove, shows filename + size), `components/communications/image-upload-button.tsx` (TipTap image insert → uploads, inserts `cid:<uuid>` img, preview via signed URL).
 
+### B5. Template library (Part B — same migration)
+
+- **Purpose:** reusable subject + sanitized body for recurring broadcasts (e.g. monthly statement cover note, convention notice). Stored once, loaded into any Draft, and never affecting sent campaigns.
+- **Model (in the single Part B migration):** `BroadcastTemplate { id, name, subject, body_html, created_by, created_at, updated_at }` — `name` unique per creator (simple uniqueness, no folders). `BroadcastCampaign.template_id String?` FK `onDelete: SetNull` (deleting a template never touches campaigns).
+- **Actions (`lib/actions/communication-actions.ts`, all via `verifyCommunicationsAccess()`):** `listBroadcastTemplates()`; `saveBroadcastTemplate(formData)` (from composer — Zod-validated, body sanitized via `sanitizeBroadcastHtml`); `updateBroadcastTemplate(id, formData)`; `deleteBroadcastTemplate(id)`. Audit: `BROADCAST_TEMPLATE_CREATED` / `UPDATED` / `DELETED`.
+- **Composer UI:** a **Load template** Select (fills subject + body; switching templates over unsaved content asks for confirmation), a **Save as template** dialog (name; saves current subject + body), and a **Manage templates** dialog (list, rename, delete). Template loading copies values into the Draft — the campaign does not stay linked beyond storing `template_id` for provenance.
+- **Explicitly not in lean scope:** folders/categories, version history, per-template previews, template variables beyond `{{salutation}}`.
+
+
 ### Files to create / modify
 - `context/specs/27d-communications-ux.md` — this spec
 - `lib/email/salutation.ts` (new), `lib/email/segment.ts` (new), `lib/email/unsubscribe-token.ts` (new), `lib/email/sanitize.ts` (new), `lib/email/broadcast-dispatch.ts` (new, Part B), `lib/storage/broadcast-attachments.ts` (new, Part B)
 - `lib/email/postmark.ts` — `getBroadcastFromEmail` / `getBroadcastReplyTo`
-- `lib/actions/communication-actions.ts` — composer actions, dispatch, test, audience preview, detail, draft delete, cancel (A); schedule, unschedule, retry, attachments (B)
+- `lib/actions/communication-actions.ts` — composer actions, dispatch, test, audience preview, detail, draft delete, cancel (A); schedule, unschedule, retry, attachments, template library (B)
 - `lib/inngest/functions.ts` — claim-based batch, unsubscribe footer/headers, broadcast From/Reply-To, sweep rewrite, import salutation
 - `lib/constants.ts` — `BROADCAST_*` constants (B)
-- `app/api/unsubscribe/route.ts` (new), `proxy.ts` (public path)
+- `app/api/unsubscribe/route.ts` (new), `proxy.ts` (public path), `app/api/webhooks/postmark/route.ts` (Delivery event, Part A)
 - `app/dashboard/communications/new/page.tsx` (new), `app/dashboard/communications/[id]/page.tsx` (new), `app/dashboard/communications/[id]/edit/page.tsx` (new), `app/dashboard/communications/page.tsx` (adjust)
-- `components/communications/composer.tsx` (new), `audience-preview.tsx` (new), `campaign-detail.tsx` (new), `campaign-recipients-table.tsx` (new), `attachment-list.tsx` (new, B), `image-upload-button.tsx` (new, B), `campaign-table.tsx` (edit), `create-campaign-dialog.tsx` (remove)
-- `prisma/schema.prisma` + migration `add_broadcast_enterprise_fields` (B), `.env.example` (new envs), `package.json` (deps)
+- `components/communications/composer.tsx` (new), `audience-preview.tsx` (new), `campaign-detail.tsx` (new), `campaign-recipients-table.tsx` (new), `attachment-list.tsx` (new, B), `image-upload-button.tsx` (new, B), `template-picker.tsx` (new, B), `template-manage-dialog.tsx` (new, B), `campaign-table.tsx` (edit), `create-campaign-dialog.tsx` (remove)
+- `prisma/schema.prisma` + migration `add_broadcast_enterprise_fields` (B — campaign/recipient fields + `BroadcastTemplate` model), `.env.example` (new envs), `package.json` (deps)
 - `context/code-standards.md` (broadcast dispatch rules: claim, unsubscribe, sanitize, attachment caps, stream isolation)
 - `context/architecture.md` § 2 (new routes/libs) and § 8 (migration + model fields)
 - `context/progress-tracker.md` (session note, decisions, open questions)
@@ -187,6 +198,7 @@ Zero protected files (no `components/ui/*`, no `lib/utils.ts` edits; `sanitize-h
 - [ ] **Opt-out respected** — after unsubscribe, the next dispatch to the same segment excludes that email (`excludedOptOut` increments; no `BroadcastRecipient` row).
 - [ ] **Per-stream From** — broadcast emails are sent from `POSTMARK_BROADCAST_FROM_EMAIL` (when set) and transactional receipts still use `POSTMARK_FROM_EMAIL`; missing `POSTMARK_BROADCAST_FROM_EMAIL` → dispatch returns `{ error }` (fail-closed, no fallback).
 - [ ] **Detail page** — `/dashboard/communications/[id]` shows funnel counts (Sent/Failed/Bounced/Pending), the per-recipient table with status filter + email search + export, and the action buttons valid for the current status.
+- [ ] **Confirmed delivery** — a Postmark `Delivery` event flips the matching recipient `Sent → Delivered` (idempotent); the funnel shows Delivered; a `Delivery` for an already-Bounced recipient is a no-op.
 - [ ] **Cancel (Sending)** — cancelling a sending campaign sets `Cancelled`; `BROADCAST_CAMPAIGN_CANCELLED` audited; batch stops sending remaining rows.
 
 
@@ -201,6 +213,8 @@ Zero protected files (no `components/ui/*`, no `lib/utils.ts` edits; `sanitize-h
 - [ ] **Attachments** — uploading enforces MIME (`application/pdf`, `image/png`, `image/jpeg`), per-file `BROADCAST_ATTACHMENT_MAX_BYTES`, count `BROADCAST_ATTACHMENT_MAX_COUNT`, total `BROADCAST_ATTACHMENT_TOTAL_MAX_BYTES` server-side; metadata appended to `attachments` JSON in a `$transaction`; remove deletes the storage object + metadata; objects live in the private `broadcast-attachments` bucket (not public).
 - [ ] **Inline images** — the editor inserts an uploaded image as `cid:<uuid>`; preview renders it via a short-lived signed URL; dispatch sends it as a Postmark attachment with `ContentID` and `<img src="cid:…">` resolves in the delivered email.
 - [ ] **Dispatch builds attachments** — Postmark payload `Attachments` contains `Name/Content/ContentType/ContentID` from the stored metadata; Content is base64 fetched server-side.
+- [ ] **Templates** — Save as template stores `name/subject/body_html` (sanitized); Load template fills the composer; Manage templates lists, renames, deletes; deleting a template does not affect any campaign (template_id SetNull); `BROADCAST_TEMPLATE_CREATED/UPDATED/DELETED` audited.
+
 
 ### Gate
 - [ ] `npx tsc --noEmit` — clean
