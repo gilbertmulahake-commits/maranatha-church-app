@@ -47,6 +47,21 @@ export const DASHBOARD_WEEK_DAYS = 7
 // requires a typed SEND confirmation before dispatch.
 export const BROADCAST_LARGE_AUDIENCE_CONFIRM = 100
 
+// Broadcast email (Unit 27D, Part B) — reliability, scheduling, attachment caps.
+// Read by the claim-based dispatch worker (lib/email/broadcast-dispatch.ts),
+// the composer Schedule field, and the attachment upload action.
+export const BROADCAST_MAX_RETRIES = 3
+export const BROADCAST_CLAIM_STALE_MINUTES = 10
+export const BROADCAST_SCHEDULE_MIN_LEAD_MINUTES = 5
+export const BROADCAST_ATTACHMENT_MAX_BYTES = 5242880
+export const BROADCAST_ATTACHMENT_MAX_COUNT = 5
+export const BROADCAST_ATTACHMENT_TOTAL_MAX_BYTES = 15728640
+export const BROADCAST_ATTACHMENT_ALLOWED_MIME: readonly string[] = [
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+]
+
 // SLA Limits for Unmatched Payments
 export const SLA_YELLOW_DAYS = 7
 export const SLA_RED_DAYS = 30

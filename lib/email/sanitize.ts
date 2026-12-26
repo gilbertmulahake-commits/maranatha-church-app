@@ -18,7 +18,7 @@ const OPTIONS: sanitizeHtml.IOptions = {
     img: ["src", "alt", "width", "height", "cid"],
   },
   allowedSchemes: ["http", "https", "mailto"],
-  allowedSchemesByTag: { img: ["http", "https"] },
+  allowedSchemesByTag: { img: ["http", "https", "cid"] },
   allowProtocolRelative: false,
 }
 

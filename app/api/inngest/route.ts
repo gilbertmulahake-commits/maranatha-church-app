@@ -4,7 +4,6 @@ import {
   processOutboxEvent,
   sweepPendingOutbox,
   processBroadcastCampaign,
-  processBroadcastBatch,
   sweepBroadcastCampaigns,
 } from '@/lib/inngest/functions'
 
@@ -14,7 +13,6 @@ export const { GET, POST, PUT } = serve({
     processOutboxEvent,
     sweepPendingOutbox,
     processBroadcastCampaign,
-    processBroadcastBatch,
     sweepBroadcastCampaigns,
   ],
 })

@@ -23,10 +23,11 @@ export function CampaignDetailView({ detail }: { detail: CampaignDetail }) {
           </div>
           <p className="text-paragraph-small text-muted-foreground">
             {detail.segment_label} - created {formatDateTime(detail.created_at)} by {detail.created_by}
+            {detail.status === "Scheduled" && detail.scheduled_at ? ` - scheduled for ${formatDateTime(detail.scheduled_at)}` : ""}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <CampaignDetailActions id={detail.id} status={detail.status} />
+          <CampaignDetailActions id={detail.id} status={detail.status} failedCount={detail.funnel.failed} />
         </div>
       </div>
 

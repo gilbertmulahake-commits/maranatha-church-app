@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { verifyCommunicationsAccess } from "@/lib/auth/guards"
 import { getBroadcastFromEmail } from "@/lib/email/postmark"
 import { Composer } from "@/components/communications/composer"
+import type { BroadcastAttachmentMeta } from "@/lib/actions/communication-actions"
 import { EntityBackButton } from "@/components/shared/entity-back-button"
 import { Skeleton } from "@/components/ui/skeleton"
 
@@ -46,7 +47,8 @@ async function EditCampaignContent({ params }: { params: Promise<{ id: string }>
 
   return (
     <Composer
-      initial={{ id: campaign.id, subject: campaign.subject, body_html: campaign.body_html, segment_type: campaign.segment_type as "ALL_PASTORS" | "ALL_TREASURERS" | "REGION" | "PASTORATE", segment_value: campaign.segment_value }}
+      initial={{ id: campaign.id, subject: campaign.subject, body_html: campaign.body_html, segment_type: campaign.segment_type as "ALL_PASTORS" | "ALL_TREASURERS" | "REGION" | "PASTORATE", segment_value: campaign.segment_value, reply_to: campaign.reply_to, template_id: campaign.template_id }}
+      initialAttachments={Array.isArray(campaign.attachments) ? (campaign.attachments as unknown as BroadcastAttachmentMeta[]) : []}
       regions={regions}
       pastorates={pastorates}
       broadcastFrom={broadcastFrom}
